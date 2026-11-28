@@ -162,7 +162,7 @@ export function setupRoom(d) {
     const racing = l?.launch?.seats?.includes(id) && (l.phase === 'launch' || l.phase === 'racing');
     // during the start, what each player's game is doing (runtime/autopilot.c, the 'auto' state)
     const AUTO_ST = { 1: 'Starting the game…', 2: 'Race created', 3: 'Joined the race', 4: 'Ready in the game', 5: 'Racing', 9: 'Stuck: joining by hand' };
-    const status = racing ? ['racing', l.phase === 'launch' || m.auto && m.auto < 5 ? AUTO_ST[m.auto] || 'Starting the game…' : 'Racing']
+    const status = racing ? ['racing', m.auto === 7 ? 'Finished' : m.auto === 6 ? 'Out of the race' : l.phase === 'launch' || m.auto && m.auto < 5 ? AUTO_ST[m.auto] || 'Starting the game…' : 'Racing']
       : m.ready ? ['ready', 'Ready'] : m.dl != null && m.dl < 100 ? ['dl', 'No game files yet'] : ['wait', 'Not ready'];
     const who = el('span', { className: 'who' }, d.flagged(me ? `${nameOf(id)} (you)` : nameOf(id), me ? net.cc : p?.cc));
     if (l?.owner === id) who.append(el('span', { className: 'tag', textContent: 'owner', title: 'Sets up the race' }));
@@ -298,11 +298,29 @@ export function setupRoom(d) {
     if (!me) who.onclick = () => { if (muted.has(line.n)) muted.delete(line.n); else muted.add(line.n); try { localStorage.setItem('nfs3.muted', JSON.stringify([...muted])); } catch {} drawChat(); };
     return el('div', { className: `cl${me ? ' me' : ''}${mention ? ' mention' : ''}` }, el('time', { textContent: t }), who, ' ', line.text);
   }
+  // the last race's results, as a racer's game reported them (lobby.mjs raceResults; times in 1/64 s)
+  const clock = (t) => `${Math.floor(t / 3840)}:${String(Math.floor(t / 64) % 60).padStart(2, '0')}.${String(Math.floor((t % 64) * 100 / 64)).padStart(2, '0')}`;
+  function drawResults() {
+    const res = L()?.results, box = $('results');
+    box.hidden = !res?.players?.length;
+    if (box.hidden) return;
+    const r = res.race || {};
+    $('res-sub').textContent = [optLabel('track', r.track), r.type === 'pursuit' ? 'Hot Pursuit' : '', r.laps ? `${r.laps} laps` : '', r.dir === 'back' ? 'Backward' : '', r.night ? 'Night' : ''].filter(Boolean).join(' · ');
+    const lead = res.players.find((p) => p.done === 1)?.time;
+    const me = (d.myName() || '').toLowerCase();
+    $('res-rows').replaceChildren(...res.players.map((p, i) => {
+      const t = p.done === 1 ? (i && lead ? `+${((p.time - lead) / 64).toFixed(2)} s` : clock(p.time)) : p.done < 0 ? 'Out' : `${p.laps} of ${r.laps || '?'} laps`;
+      return el('tr', { className: p.name.toLowerCase() === me ? 'me' : '' },
+        el('td', { className: 'pl', textContent: p.done === 1 ? String(p.place) : '–' }),
+        el('td', {}, p.name || '?', el('small', { textContent: p.car ? carName(p.car) : '' })),
+        el('td', { className: 't' }, t, el('small', { textContent: p.best ? `best lap ${clock(p.best)}` : '' })));
+    }));
+  }
   function draw() {
     const inRoom = !!net.id && !!L();
     $('room-grid').hidden = !inRoom; $('ready-bar').hidden = !inRoom;
     if (!inRoom) return;
-    drawRace(); drawCar(); drawMembers(); drawBar();
+    drawRace(); drawCar(); drawResults(); drawMembers(); drawBar();
   }
 
   // ---- inputs

@@ -192,13 +192,14 @@ export class Net extends EventTarget {
     else if (m.t === 'leave') { if (this.lobby) delete this.lobby.members[m.id]; const p = this.peers.get(m.id); if (p) { this.closePeer(m.id); this.emit('log', `${p.name} left`); this.emit('status'); } }
     else if (m.t === 'race' && this.lobby) { this.lobby.race = m.race; this.emit('lobby'); }
     else if (m.t === 'me' && this.lobby) { const { t, id, ...me } = m; this.lobby.members[id] = me; this.emit('lobby'); }
+    else if (m.t === 'results' && this.lobby) { this.lobby.results = m.results; this.emit('lobby'); }
     else if (m.t === 'auto' && this.lobby) { this.lobby.members[m.id] = { ...this.lobby.members[m.id], auto: m.state }; this.emit('lobby'); }
     else if (m.t === 'chat' && this.lobby) { this.lobby.chat.push(m.line); if (this.lobby.chat.length > 50) this.lobby.chat.shift(); this.emit('chat', m.line); }
     else if (m.t === 'phase' && this.lobby) {
       const was = this.lobby.launch?.id;
       const { t, ...ph } = m; Object.assign(this.lobby, ph, { at: performance.now() });
       this.emit('lobby');
-      if (m.launch && m.launch.id !== was && m.launch.seats.includes(this.id)) this.emit('launch', m.launch);
+      if (m.launch && m.launch.id !== was) this.emit(m.launch.seats.includes(this.id) ? 'launch' : 'launch-other', m.launch);
     } else if (m.t === 'kicked') { this.emit('log', 'removed from the room by its owner'); this.lostAt = 0; this.dropRoom(); this.emit('kicked'); this.emit('status'); }
     else if (m.t === 'name') { const p = this.peers.get(m.id); if (p) p.name = m.name; this.emit('status'); }
     else if (m.t === 'state') { const p = this.peers.get(m.id); if (p) { p.state = m.state; this.emit('status'); } }
@@ -234,6 +235,7 @@ export class Net extends EventTarget {
   get countdownLeft() { const l = this.lobby; return !l || l.phase !== 'countdown' ? 0 : l.held ? l.left : Math.max(0, l.left - (performance.now() - l.at)); }
   setRace(race) { this.send({ t: 'race', race }); }
   setMe(me) { this.send({ t: 'me', ...me }); }
+  sendResults(launch, players) { if (this.id) this.send({ t: 'results', launch, players }); }
   setAuto(state) { if (this.lobby) this.lobby.members[this.id] = { ...this.lobby.members[this.id], auto: state }; this.send({ t: 'auto', state }); }
   say(text) { this.send({ t: 'chat', text }); }
   rename(name) { if (this.id) this.send({ t: 'name', name }); }

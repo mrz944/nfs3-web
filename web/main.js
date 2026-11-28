@@ -671,6 +671,7 @@ function attachInput(mod, canvas) {
   const onKey = (down) => (ev) => {
     const idx = keyIndex[ev.code];
     if (idx === undefined || idx < 0) return;
+    if (parked) { if (!down && held.delete(ev.code)) push(1, idx, 0); return; }   // the room is in front: its keys aren't the game's
     ev.preventDefault();
     if (down && held.has(ev.code) && !ev.repeat) return;
     if (down) held.add(ev.code); else held.delete(ev.code);
@@ -685,6 +686,7 @@ function attachInput(mod, canvas) {
   window.addEventListener('keydown', onKey(true));
   window.addEventListener('keyup', onKey(false));
   window.addEventListener('blur', () => { for (const c of held) push(1, keyIndex[c], 0); held.clear(); });
+  releaseKeys = () => { for (const c of held) push(1, keyIndex[c], 0); held.clear(); };
 
   // the game's cursor is relative (DirectInput): pointer lock gives clean deltas
   const acc = { x: 0, y: 0 };
@@ -1096,8 +1098,9 @@ async function startAudio(mod) {
   const node = new AudioWorkletNode(ctx, 'ring-player', { outputChannelCount: [2] });
   node.port.postMessage({ buffer: mod.HEAPU8.buffer, ptr: mod._rt_web_audio(), beat: mod._rt_web_heartbeat() });
   node.port.onmessage = (e) => { const { under, secs } = e.data; if (under > 0.05 * 44100 * secs) log(`audio: ${(under / 441 / secs).toFixed(0)}% silence over ${secs.toFixed(0)} s (game mixed too little)`); };
-  const gain = new GainNode(ctx, { gain: Math.max(0, Math.min(100, Number(settings.volume) || 0)) / 100 });
+  const gain = new GainNode(ctx, { gain: parked ? 0 : Math.max(0, Math.min(100, Number(settings.volume) || 0)) / 100 });
   node.connect(gain).connect(ctx.destination);
+  gameGain = gain;
   const lat = () => `${ctx.sampleRate} Hz, latency ${Math.round((ctx.baseLatency || 0) * 1000)}+${Math.round((ctx.outputLatency || 0) * 1000)} ms`;
   log('audio context:', ctx.state, lat(), settings.volume !== 100 ? `(volume ${settings.volume}%)` : '', navigator.audioSession ? `(session ${navigator.audioSession.type})` : '');
   // the sound device changing under the page (headphones, a call taking the device) shows as
@@ -1209,7 +1212,27 @@ const rememberPad = () => { const p = padList()[0]; if (p) try { localStorage.se
 // Players, Network IPX, create or join the host's game, the room's race settings, Ready, Start.
 // The loading cover stays over it, saying what's happening, until the race is on.
 let autoPlan = null, autoHold = false, autoState = 0, autoGoAt = 0, gameMod = null;
-const AUTO = { OFF: 0, MENUS: 1, CREATED: 2, JOINED: 3, READY: 4, RACING: 5, LOBBY: 6, FAILED: 9 };
+const AUTO = { OFF: 0, MENUS: 1, CREATED: 2, JOINED: 3, READY: 4, RACING: 5, LOBBY: 6, RESULTS: 7, FAILED: 9 };
+
+// After an online race the game stays loaded, behind the room (docs/web-lobby-plan.md, section 5):
+// its results screen holds it (the autopilot leaves that for the next race), the room comes back
+// in front with the results, the game gets no keys, controller or sound, and the relay hears that
+// this player is back in the room. The next race starts in the same game, without a reload.
+let parked = false, gameGain = null, releaseKeys = null, parkTimer = 0, onParked = () => {};
+function park(on) {
+  clearTimeout(parkTimer);
+  if (parked === on || !gameStarted || gameDead) return;
+  parked = on;
+  log(on ? 'online: the race is over, the game waits behind the room' : 'online: the game is in front again');
+  document.body.classList.toggle('parked', on);
+  if (gameGain) gameGain.gain.value = on ? 0 : Math.max(0, Math.min(100, Number(settings.volume) || 0)) / 100;
+  if (on) { releaseKeys?.(); try { document.exitPointerLock?.(); } catch {} }
+  $('setup-wrap').hidden = !on;
+  $('hint').hidden = true; $('netbadge').hidden = on;
+  if (on) { $('loading').hidden = true; showScreen('online'); scrollTo({ top: 0 }); }
+  if (net.id) net.setState(on ? 'lobby' : 'game');
+  onParked();
+}
 function autoBegin(mod) {
   if (!autoPlan || !mod?._rt_auto_start) { if (autoPlan) log('auto: this game build has no autopilot'); autoPlan = null; return; }
   autoHold = true; autoGoAt = 0;
@@ -1224,9 +1247,13 @@ function autoText(s) {
     : s === AUTO.READY ? `Ready. Waiting for ${host} to start…` : '';
 }
 function autoChanged(s) {
+  const was = autoState;
   autoState = s;
   log('auto: state', s);
   net.setAuto(s);
+  // the race is over for this player (its results screen, or the game's menus after it): a
+  // moment to see the finish, then the room
+  if (s === AUTO.RESULTS || (s === AUTO.LOBBY && was === AUTO.RACING)) { clearTimeout(parkTimer); parkTimer = setTimeout(() => park(true), 2500); }
   const t = autoText(s);
   if (t) $('loading-text').textContent = t;
   if (s === AUTO.RACING || s === AUTO.FAILED || s === AUTO.OFF || s === AUTO.LOBBY) autoHold = false;
@@ -1285,6 +1312,13 @@ async function start() {
     onGameMessage: (t) => { log('ERROR game message:', t); track('error', { kind: 'message', msg: t }); noteCrash(t); },
     onLap: reportLap,                                                // each lap the player finishes (game.c)
     onAuto: (s) => autoChanged(s),                                   // the autopilot's progress (autopilot.c)
+    onRaceResults: (json) => {                                       // the race's results (autopilot.c), for the room
+      try {
+        const r = JSON.parse(json);
+        log('online: results', (r.players || []).map((p) => `${p.place}. ${p.name} ${p.done === 1 ? (p.time / 64).toFixed(2) + ' s' : p.done < 0 ? 'out' : `${p.laps} laps`}`).join(' · '));
+        if (autoPlan?.launch) net.sendResults(autoPlan.launch, r.players || []);
+      } catch (e) { log('online: results unreadable', e.message); }
+    },
     onGameExit: (code) => {
       // (the game has just saved config.dat: keep the controller's setup as it is now)
       if (code === 0) { log('game quit: back to the start page'); (padsAtStart && padList().length ? keepPadSetup(padName(padList()[0])) : Promise.resolve()).finally(backToPage); return; }
@@ -1321,7 +1355,7 @@ async function start() {
   cover.hidden = false;
   const canvas = $('canvas');
   const key = attachInput(mod, canvas);
-  setInterval(() => writePads(mod, key), 8);                      // ~120 Hz, also with the tab in the background
+  setInterval(() => { if (!parked) writePads(mod, key); }, 8);    // ~120 Hz, also with the tab in the background; none while parked
   startAudio(mod).catch((e) => log('audio unavailable:', e.message || e));
 
   let fpsN = 0, fpsT = performance.now(), first = true, stalled = false, lastFresh = performance.now();
@@ -1615,7 +1649,8 @@ function setupOnline() {
   // ---- in a room
   function drawRoom() {
     const inRoom = !!net.id;
-    $('lobby').hidden = inRoom || gameStarted; $('inroom').hidden = !inRoom || gameStarted;
+    const playing = gameStarted && !parked;
+    $('lobby').hidden = inRoom || playing; $('inroom').hidden = !inRoom || playing;
     if (!inRoom) return;
     $('room-title').textContent = net.info?.name || net.room;
     if (net.info?.locked) $('room-title').append(el('span', { className: 'tag', textContent: 'password' }));
@@ -1623,12 +1658,13 @@ function setupOnline() {
     room.draw();
   }
   const redraw = () => { drawRooms(); drawRoom(); };
+  onParked = redraw;
   // the room as the race's lobby: race settings, cars, Ready, countdown, chat (room.js)
   const room = setupRoom({
     net, $, el, flagged, pingClass, myName, gameDir, message, log,
     gameReady: () => gameHere,
     modsOn: async () => (await moddedPaths(await gameDir())).size > 0,
-    gameRunning: () => gameStarted,
+    gameRunning: () => gameStarted && !parked,
   });
   // the countdown ran out and this player is in the race: start the game (the game's own menus
   // still connect it, with the badge saying who hosts, until the automatic start is in)
@@ -1647,12 +1683,22 @@ function setupOnline() {
     const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`];
     autoPlan = {
       role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id,
-      race: (l.host === net.id ? [...race, ...me] : me).join(','),
+      // game=: the host's game is named after this race, and the others join only that one
+      race: [`game=${String(l.id).replace(/[^a-z0-9]/gi, '')}`, ...(l.host === net.id ? [...race, ...me] : me)].join(','),
     };
     // (the Ready click earlier counts for the sound; fullscreen needs a click of its own: Alt+Enter)
     if (!gameStarted && gameHere && !$('start').disabled && !$('start').hidden) $('start').click();
-    else if (gameStarted && gameMod) autoBegin(gameMod);
+    else if (gameStarted && gameMod) {
+      // the game from the race before, waiting behind the room: in front again, and the autopilot
+      // takes it out of its results screen into the new race
+      park(false);
+      $('loading-text').textContent = autoText(AUTO.MENUS); $('loading').hidden = false;
+      autoBegin(gameMod);
+    }
   });
+  // a race this player isn't in, while its game waits from the race before: out of that race's
+  // game, so it isn't in the list the others join from
+  net.addEventListener('launch-other', () => { if (parked && gameMod?._rt_auto_leave) { gameMod.ccall('rt_auto_leave', null, [], []); log('auto: not in this race, leaving the last one\'s game'); } });
   net.addEventListener('lobby', autoCheckGo);
 
   async function joinRoom(code, password, label) {
@@ -1720,7 +1766,11 @@ function setupOnline() {
     } catch (err) { message(err.message); }
     redraw();
   });
-  $('leave-room').onclick = () => { net.leave(); history.replaceState(null, '', location.pathname + location.search + '#online'); redraw(); };
+  $('leave-room').onclick = () => {
+    net.leave(); history.replaceState(null, '', location.pathname + location.search + '#online');
+    if (parked) { log('online: left the room, the waiting game goes too'); backToPage(); return; }   // it's an online race's game: no use alone
+    redraw();
+  };
   $('copy-link').onclick = () => navigator.clipboard?.writeText(roomLink(net.room)).then(() => {
     $('copy-link').textContent = 'Copied'; setTimeout(() => { $('copy-link').textContent = 'Copy invite link'; }, 1200);
   });

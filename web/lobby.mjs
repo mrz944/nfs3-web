@@ -11,6 +11,7 @@
 //   -> {t:'kick', id}                  owner: out of the room for 10 minutes  <- {t:'kicked'} to them
 //   -> {t:'name', name}                a new name (relay.mjs)            <- {t:'name', id, name}
 //   -> {t:'auto', state}               the game's autopilot (runtime/autopilot.c)  <- {t:'auto', id, state}
+//   -> {t:'results', launch, players}  a racer's game: the race's results        <- {t:'results', results}
 //                                                                       <- {t:'phase', phase, left, held, launch}
 //   welcome carries all of it as `lobby` (lobbyState()).
 
@@ -116,7 +117,7 @@ const phaseMsg = (room) => ({
 export const sendPhase = (room) => toRoom(room, phaseMsg(room));
 export function lobbyState(room) {
   const { t, ...p } = phaseMsg(room);
-  return { ...p, race: room.race, chat: room.chat, spec: SPEC, members: Object.fromEntries(others(room).map((c) => [c.id, memberView(c)])) };
+  return { ...p, race: room.race, chat: room.chat, spec: SPEC, results: room.results || null, members: Object.fromEntries(others(room).map((c) => [c.id, memberView(c)])) };
 }
 // the browser's line about a room: the race, how many are ready, what's going on
 export const roomRace = (room) => ({
@@ -211,10 +212,31 @@ export function gameState(room) {
 function raceOver(room, text) {
   clearTimeout(room.timer);
   for (const id of room.launch?.seats || []) { const c = room.members.get(id); if (c) { c.ready = false; toRoom(room, { t: 'me', id, ...memberView(c) }); } }
-  room.launch = null; room.phase = 'waiting';
+  room.lastLaunch = room.launch || room.lastLaunch; room.launch = null; room.phase = 'waiting';
   say(room, text);
   sendPhase(room);
   recount(room);
+}
+// The race's results, from a racer's game (runtime/autopilot.c, Module.onRaceResults): every game
+// in the race has the same cars, so any racer's report will do. The room keeps the last race's,
+// the report with the most players finished (a game that got to its results screen before the
+// others had finished says less). Names are the ones in the game.
+const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : lo);
+export function raceResults(room, c, m) {
+  const l = [room.launch, room.lastLaunch].find((x) => x && x.id === m.launch);
+  if (!l || !l.seats.includes(c.id) || !Array.isArray(m.players)) return;
+  const players = m.players.slice(0, 8).map((p, i) => ({
+    name: String(p?.name ?? '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 16),
+    car: typeof p?.car === 'string' && CAR.test(p.car.toLowerCase()) ? p.car.toLowerCase() : '',
+    place: i + 1, done: [-1, 0, 1].includes(p?.done) ? p.done : 0,
+    laps: int(p?.laps, 0, 8), time: int(p?.time, 0, 64 * 3600 * 4), best: int(p?.best, 0, 64 * 3600),
+  }));
+  if (!players.length) return;
+  const fin = (ps) => ps.filter((p) => p.done === 1).length;
+  if (room.results?.launch === l.id && fin(room.results.players) >= fin(players)) return;
+  const r = l.race || {};
+  room.results = { launch: l.id, race: { type: r.type, track: r.track, laps: r.laps, dir: r.dir, mirror: r.mirror, night: r.night, weather: r.weather }, players, at: Date.now() };
+  toRoom(room, { t: 'results', results: room.results });
 }
 // a member left: the owner moves on, the countdown is counted again, the race may be over
 export function memberLeft(room, c) {

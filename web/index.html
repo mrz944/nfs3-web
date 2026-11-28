@@ -304,6 +304,15 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   #online .ropts select:disabled { opacity: 1; color: #d0daff; cursor: default; box-shadow: inset 0 0 0 1px #1c2a7a; appearance: none; }
   .assists { margin-top: 8px; font-size: 12px; } .assists summary { cursor: pointer; color: var(--muted); } .assists .ropts { margin-top: 6px; }
   #race-note { font-size: 11px; margin: 8px 0 0; }
+  #results table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #results td { padding: 3px 6px; border-top: 1px solid #1c2a7a; }
+  #results td.pl { width: 1.5em; font: 700 14px var(--px); color: var(--gold); }
+  #results td.t { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #results td small { display: block; color: var(--muted); font-size: 11px; }
+  #results tr.me td { background: rgba(40, 70, 190, .35); }
+  #res-sub { color: #d0daff; font-size: 12px; }
+  /* after an online race: the game waits behind the room (main.js park()) */
+  body.parked #screen, body.parked #touch, body.parked #chat-ov, body.parked #fps, body.parked #loadbadge { visibility: hidden; }
   #car-card h4 { margin: 0 0 6px; font: 700 16px/1.2 var(--px); color: var(--gold); text-transform: uppercase; }
   .colors { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; color: var(--muted); }
   .swatches { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -720,6 +729,10 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
                 </div>
               </div>
               <div class="rcol">
+                <div class="card" id="results" hidden>
+                  <div class="race-head"><b>Last race</b><span id="res-sub"></span></div>
+                  <table><tbody id="res-rows"></tbody></table>
+                </div>
                 <ul id="members"></ul>
                 <p id="best-host" class="muted"></p>
                 <div class="card" id="chat">
