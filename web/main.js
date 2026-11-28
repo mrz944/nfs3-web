@@ -306,10 +306,14 @@ async function importPack(base) {
         const err = lastErr;
         let free = -1;
         try { const e2 = await navigator.storage.estimate(); free = ((e2.quota || 0) - (e2.usage || 0)) / MB; } catch {}
+        // the disk full: Chrome's estimate() still says 10 GB free then, so the check before the
+        // download can't see it. What's left to unpack, with a margin.
+        const needMb = Math.ceil(sizeOf(idx.chunks.filter((x) => !doneChunks.has(x.name))) / MB) + 50;
         // storage refusing the files (Safari words it "unknown transient reason (e.g. out of memory)")
-        const full = /QuotaExceeded|UnknownError|NoModificationAllowed|InvalidState/.test(err.name) ? ' The browser would not store the files: free some disk space, leave private browsing, or close other tabs with this page.' : '';
-        const out = new Error(`Download failed: ${err.message}.${full} Reload to continue where it stopped.`);
-        out.info = { name: err.name, chunk: c.name, file, free_mb: Math.round(free), hidden: document.hidden, pct: Math.floor(got / idx.gz * 100) };
+        const out = /QuotaExceeded/.test(err.name)
+          ? new Error(`Download stopped: the disk is full. Free about ${needMb} MB of disk space (on Windows usually on drive C:), then reload: the download carries on where it stopped.`)
+          : new Error(`Download failed: ${err.message}.${/UnknownError|NoModificationAllowed|InvalidState/.test(err.name) ? ' The browser would not store the files: free some disk space, leave private browsing, or close other tabs with this page.' : ''} Reload to continue where it stopped.`);
+        out.info = { name: err.name, chunk: c.name, file, free_mb: Math.round(free), need_mb: needMb, hidden: document.hidden, pct: Math.floor(got / idx.gz * 100) };
         throw out;
       }
     }
@@ -2088,13 +2092,17 @@ async function init() {
     return;
   }
   if (!navigator.storage?.getDirectory) { status('This browser has no Origin Private File System support.', true); return; }
-  // Firefox private windows (and some privacy settings) refuse the storage the game files go in
-  try { await navigator.storage.getDirectory(); } catch (e) {
-    status(/Firefox/.test(navigator.userAgent)
-      ? 'Firefox private windows can\'t keep the game files (about 400 MB). Open this page in a normal Firefox window.'
-      : 'This browser won\'t let the page keep the game files (about 400 MB): a private window or a privacy setting blocks it. Open this page in a normal window.', true);
-    dl.notice = 'nostorage'; log('storage: not available:', e.name, e.message); track('error', { kind: 'nostorage', msg: `${e.name}: ${e.message}` });
-    return;
+  // Firefox private windows (and some privacy settings) refuse the storage the game files go in.
+  // Safari's refusal is an UnknownError it calls transient: asked again, it often gives it.
+  for (let tries = 1; ; tries++) {
+    try { await navigator.storage.getDirectory(); if (tries > 1) log(`storage: available at try ${tries}`); break; } catch (e) {
+      if (e.name === 'UnknownError' && tries < 4) { log(`storage: not available (${e.message}), asking again`); await new Promise((ok) => setTimeout(ok, 1000 * tries)); continue; }
+      status(/Firefox/.test(navigator.userAgent)
+        ? 'Firefox won\'t let this page keep the game files (about 400 MB). That happens in a private window, with History set to "Never remember history", or with cookies blocked for this site (Settings › Privacy & Security). Open the page in a normal window, or change that setting, then reload.'
+        : 'This browser won\'t let the page keep the game files (about 400 MB): a private window or a privacy setting blocks it. Open this page in a normal window.', true);
+      dl.notice = 'nostorage'; log('storage: not available:', e.name, e.message); track('error', { kind: 'nostorage', msg: `${e.name}: ${e.message}`, tries });
+      return;
+    }
   }
   if (!(await oneTab())) {
     status(`NFS3 is already open in another tab or window. Close that one${tabs ? ', or play here instead' : ''}: this page carries on by itself then.`, true);
