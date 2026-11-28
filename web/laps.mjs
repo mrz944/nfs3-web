@@ -18,6 +18,10 @@
 // A replay played in the game isn't a race: builds before 2026-11-18 sent its laps as the
 // watcher's (runtime/game.c now doesn't). A race whose every lap is, to the tick, the same lap of
 // an earlier race (same track, settings and car) is such a replay, and doesn't count (copies).
+// Cheat codes (GOFAST and the like, runtime/game.c): the game doesn't send laps driven with one
+// on. Races driven with one before that, or by a page that still does, don't count either:
+// cheats.jsonl next to the laps lists them ({t, race, why}), from the game's replay of the race
+// (replays.mjs, the cheat byte in its config copy) or tools/lap-cheats.mjs.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { badName, cleanName, clientIp, foreignOrigin } from './relay.mjs';
@@ -34,6 +38,7 @@ export function createLaps(dir, players) {
   const races = new Map();            // race id -> its laps
   const sameLap = new Map();          // "track:f:car:lap:ticks" -> the races with that lap
   const copies = new Map();           // race id -> the earlier race it is a replay of
+  const cheats = new Map();           // race id -> why its laps don't count (cheats.jsonl)
   const api = { hasReplay: () => false };   // replays.mjs: is there a replay of this race?
   let cache = null, cacheFor = '', json = null;
 
@@ -69,6 +74,21 @@ export function createLaps(dir, players) {
     }
   }
   players.legacyLaps = (f) => legacy.has(f);
+  const cheatsFile = join(dir, 'cheats.jsonl');
+  try {
+    for (const line of readFileSync(cheatsFile, 'utf8').split('\n')) {
+      if (!line) continue;
+      try { const c = JSON.parse(line); if (c.race) cheats.set(c.race, c.why || 'cheat'); } catch {}
+    }
+  } catch {}
+  // a race whose laps don't count from now on (a cheat code was on); false if it already didn't
+  function exclude(race, why) {
+    if (!race || cheats.has(race)) return false;
+    cheats.set(race, why);
+    try { appendFileSync(cheatsFile, JSON.stringify({ t: Date.now(), race, why }) + '\n'); } catch (e) { console.log('[laps] cheats write failed:', e.message); }
+    cache = null; json = null;
+    return true;
+  }
 
   // whose a lap is now: a player's id, or "n:<folded name>" for old laps nobody has taken
   // (null: its player was deleted)
@@ -84,7 +104,7 @@ export function createLaps(dir, players) {
     if (cache && cacheFor === stamp) return cache;
     const b = new Map();
     for (const r of laps) {
-      if (r.race && copies.has(r.race)) continue;
+      if (r.race && (copies.has(r.race) || cheats.has(r.race))) continue;
       const o = owner(r); if (!o) continue;
       const key = `${r.track}:${r.f & FLAG.backward ? 'b' : 'f'}`;
       if (!b.has(key)) b.set(key, new Map());
@@ -143,7 +163,8 @@ export function createLaps(dir, players) {
       keep(r);
       const copy = race && copies.get(race);
       if (copy) console.log(`[laps] ${n}: race ${race} is a replay of race ${copy} (lap ${r.lap}), not counted`);
-      send(200, { best: !copy && (!had || r.ticks < had.r.ticks), ...(p ? { p, n } : {}), ...(taken ? { taken } : {}) });
+      if (race && cheats.has(race)) console.log(`[laps] ${n}: race ${race} doesn't count (${cheats.get(race)})`);
+      send(200, { best: !copy && !(race && cheats.has(race)) && (!had || r.ticks < had.r.ticks), ...(p ? { p, n } : {}), ...(taken ? { taken } : {}) });
     });
   }
 
@@ -163,5 +184,5 @@ export function createLaps(dir, players) {
     return out;
   }
   const changed = () => { json = null; cache = null; };     // a replay came or went
-  return Object.assign(api, { handlePost, handleGet, lapsOf, owner, lapsOfRace, bestRaces, changed });
+  return Object.assign(api, { handlePost, handleGet, lapsOf, owner, lapsOfRace, bestRaces, changed, exclude, cheatOf: (race) => cheats.get(race) });
 }
