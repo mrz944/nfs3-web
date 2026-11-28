@@ -175,6 +175,11 @@ const usable = () => new Promise((ok) => {
   };
   document.addEventListener('visibilitychange', check); addEventListener('online', check); check();
 });
+// the tab's title while the page is in a background tab: how far the download got, then that the
+// game is ready (people switch tabs during the download and forget it). Back on the page: as before.
+const pageTitle = document.title;
+const tabTitle = (what) => { const t = document.hidden ? `${what} · ${pageTitle}` : pageTitle; if (document.title !== t) document.title = t; };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = pageTitle; });
 async function importPack(base) {
   status('Checking the game download…');
   // DecompressionStream: Safari 16.4 (iOS 16.4) and newer
@@ -234,9 +239,11 @@ async function importPack(base) {
   const show = () => {
     dl.got = got;
     $('progress').value = got / idx.gz;
-    const secs = (performance.now() - t0) / 1000;
+    const secs = (performance.now() - t0) / 1000, left = secs > 5 && rate() > 0 ? (idx.gz - got) / rate() : 0;
     status(`Downloading the game files… ${(got / MB).toFixed(0)} / ${(idx.gz / MB).toFixed(0)} MB` + (secs > 2 && rate() > 0 ? ` · ${(rate() / MB).toFixed(1)} MB/s` : '')
+      + (left ? ` · ${left < 60 ? 'less than a minute' : `about ${Math.round(left / 60)} min`} left` : '')
       + (onPhone() ? ' · Keep this page open: it carries on where it stopped.' : ''));
+    tabTitle(`${Math.floor(got / idx.gz * 100)}%`);
   };
   if (got) log(`game pack ${idx.id}: resuming, ${doneChunks.size}/${idx.chunks.length} chunks already here`);
   // the screen stays on while it downloads (a locked phone stops it); asked again after the page was away
@@ -316,6 +323,7 @@ async function importPack(base) {
   await writeText(dir, '.download-complete', 'complete');
   dl.state = 'done'; dl.got = idx.gz;
   $('progress').hidden = true;
+  tabTitle('✓ Ready to start');
   // keep the files: Safari otherwise deletes a site's storage after 7 days without a visit. Not on
   // Firefox, which asks the visitor about it (and keeps them anyway unless the disk runs full).
   if (!/Firefox/.test(navigator.userAgent)) navigator.storage.persist?.().then((p) => log('storage: kept for good:', p)).catch(() => {});
