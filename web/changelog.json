@@ -2,6 +2,12 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-11-27", "items": [
+      ["improved", "The game download shows the time left. In another tab, the tab's title shows how far it got, then that the game is ready to start."],
+      ["improved", "A disk that fills up during the download is now said as such, with how much space to free, instead of \"Quota exceeded\". Reload afterwards and it carries on where it stopped."],
+      ["improved", "Firefox: when it won't keep the game files, the page names every setting that causes it (a private window, \"Never remember history\", cookies blocked for the site), not only private windows."],
+      ["improved", "Safari: when it refuses to keep the game files for a moment, the page asks again before giving up."]
+    ] },
     { "date": "2026-11-26", "items": [
       ["fixed", "Lap Records: laps driven under a name another player already has were lost without a word. They count now, under your own name or a new PlayerNNNN, and the page says the name is taken."],
       ["improved", "Your name: a reminder to keep your passphrase until you've copied, downloaded or saved it. It turns red when the browser hasn't promised to keep the site's data, since then the passphrase is the only way back to your name and lap records."],
