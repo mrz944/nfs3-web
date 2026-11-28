@@ -17,7 +17,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, createReadStream, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clientIp, foreignOrigin, handleUpgrade, listenRaw, liveSummary, onRoomCreated, roomStats, setPlayers, setPlayLog } from './relay.mjs';
+import { clientIp, countTurnedAway, foreignOrigin, handleUpgrade, misses, listenRaw, liveSummary, onRoomCreated, roomStats, setPlayers, setPlayLog } from './relay.mjs';
 import { createPush, dailyRace } from './push.mjs';
 import { createAnalytics } from './analytics.mjs';
 import { createLaps } from './laps.mjs';
@@ -250,6 +250,11 @@ const PRIVATE = (path) => /\.mjs$/i.test(path) || path.split(/[/\\]/).some((p) =
 const realRoots = new Map();
 const realRoot = (b) => { if (!realRoots.has(b)) realRoots.set(b, realpathSync(b)); return realRoots.get(b); };
 
+// a missing address, counted by path for /__stats (relay.mjs countTurnedAway)
+function notFound(res, url) {
+  countTurnedAway(misses, url.pathname.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 100));
+  res.writeHead(404).end('not found');
+}
 const server = createServer((req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   let url;
@@ -282,14 +287,14 @@ const server = createServer((req, res) => {
   }
   if (gameDir && path.startsWith('__dev/game/')) { base = gameDir; path = path.slice('__dev/game/'.length); }
   const file = join(base, path);
-  if (!file.startsWith(base + sep) || (base === root && PRIVATE(path))) { res.writeHead(404).end('not found'); return; }
+  if (!file.startsWith(base + sep) || (base === root && PRIVATE(path))) { notFound(res, url); return; }
   let st;
   try {
     st = statSync(file);
     const real = realpathSync(file);                          // a symlink must not lead out of the tree
     if (!real.startsWith(realRoot(base) + sep)) throw new Error('outside');
-  } catch { res.writeHead(404).end('not found'); return; }
-  if (st.isDirectory()) { res.writeHead(404).end(); return; }
+  } catch { notFound(res, url); return; }
+  if (st.isDirectory()) { notFound(res, url); return; }
   // the page and our own scripts: script addresses get ?v=<build> (see versioned())
   const rewrite = base === root && (path === 'index.html' || SCRIPTS.includes(path));
   // An address with this build's ?v= (versioned()) never changes content, so the browser keeps
