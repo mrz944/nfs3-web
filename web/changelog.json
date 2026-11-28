@@ -2,6 +2,9 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-11-28", "items": [
+      ["fixed", "Lap Records: laps driven with the GOFAST cheat code (or TDRIVE, MONKEY or MADLAND) no longer count, and the ones on the boards are gone: the races whose replay shows the cheat, and the other races of the players who used it, which have no replay left to check them by. RUSHHOUR and BULLHORN still count."]
+    ] },
     { "date": "2026-11-27", "items": [
       ["improved", "The game download shows the time left. In another tab, the tab's title shows how far it got, then that the game is ready to start."],
       ["improved", "A disk that fills up during the download is now said as such, with how much space to free, instead of \"Quota exceeded\". Reload afterwards and it carries on where it stopped."],
