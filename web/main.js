@@ -90,14 +90,20 @@ function track(e, d = {}) {
 const pageT0 = Date.now();
 let playStats = { played: false, frames: 0, ms: 0 };
 // "Open in Chrome" from an in-app browser can't carry #room=… (an intent link's # is its own),
-// so it comes as ?room=…: back into the hash before anything reads it
+// so it comes as ?room=…: back into the hash before anything reads it. It also carries ?from=app,
+// so the view event can count who made it out of the app (see showInApp); that goes too.
+const fromApp = new URLSearchParams(location.search).get('from') === 'app';
 {
-  const q = new URLSearchParams(location.search), r = q.get('room');
-  if (r && !location.hash) { q.delete('room'); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + '#room=' + encodeURIComponent(r)); }
+  const q = new URLSearchParams(location.search), r = q.get('room'), moveRoom = !!r && !location.hash;
+  if (moveRoom || fromApp) {
+    q.delete('from'); if (moveRoom) q.delete('room');
+    const s = q.toString();
+    history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + (moveRoom ? '#room=' + encodeURIComponent(r) : location.hash));
+  }
 }
 // the game download, for the end-of-visit event: how far it got, and what the page told the visitor
 const dl = { state: 'none', got: 0, total: 0, notice: '' };
-track('view', { w: innerWidth, h: innerHeight, lang: navigator.language, room_link: !!location.hash.match(/room=/) });
+track('view', { w: innerWidth, h: innerHeight, lang: navigator.language, room_link: !!location.hash.match(/room=/), ...(fromApp ? { from_app: true } : {}) });
 window.addEventListener('pagehide', () => track('end', {
   secs: (Date.now() - pageT0) / 1000, played: playStats.played, fps: playStats.ms ? playStats.frames * 1000 / playStats.ms : 0,
   dl: dl.state, dl_pct: dl.total ? Math.floor(dl.got / dl.total * 100) : 0, notice: dl.notice, hidden: document.hidden,
@@ -603,6 +609,7 @@ function showInApp(app) {
     const to = new URL(location.href), room = roomFromHash();
     to.hash = '';
     if (room) to.searchParams.set('room', room);
+    to.searchParams.set('from', 'app');
     log('in-app browser: opening Chrome');
     location.href = `intent://${to.host}${to.pathname}${to.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(to.href)};end`;
   });
@@ -2080,7 +2087,9 @@ async function init() {
     }
     // the server sends COOP/COEP (serve.mjs); a browser that still isn't isolated is too old or locked down
     status('This browser can\'t run the game: it is too old or a setting or extension blocks what the game needs (SharedArrayBuffer). Try an up-to-date Chrome, Edge, Firefox or Safari.', true);
-    dl.notice = 'not_isolated'; track('error', { kind: 'browser', msg: 'not cross-origin isolated' });
+    // (framed and host: in another site's frame, or through a translating proxy, the headers don't hold)
+    let framed = true; try { framed = window.top !== window; } catch {}
+    dl.notice = 'not_isolated'; track('error', { kind: 'browser', msg: 'not cross-origin isolated', framed, host: location.hostname });
     return;
   }
   // no WebGL2 (hardware acceleration off, GPU blocklisted): the game would run behind a black screen
