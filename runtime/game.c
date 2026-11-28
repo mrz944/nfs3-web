@@ -93,6 +93,21 @@ uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, ui
 #define RACE_WEATHER 0x6fd4ccu
 #define RACE_LAPS 0x6fd4b4u
 #define REPLAY_STATE 0x7cda58u
+/* The cheat codes typed in the menus (0x4524e0; the codes at 0x559454, each letter + 9, the
+ * handlers by the table at 0x452470) set bits here: GOFAST 1 (the player's car: torque x1.75 and
+ * more, 0x4a7fcf), TDRIVE and GO<nn> 2 (drive another car, its number at 0x6fd500), MONKEY 4,
+ * RUSHHOUR 8 (more traffic), BULLHORN 0x10 (sound), MADLAND 0x20. The byte is in the race config
+ * (0x6fbb40), so it also goes into config.dat and every replay (offset 0x19bc). Laps driven with
+ * any of them on but RUSHHOUR and BULLHORN don't go to the lap records. */
+#define CHEATS 0x6fd4fcu
+#define CHEATS_UNFAIR 0x27u
+static const char *cheat_names(uint32_t c) {
+    static char s[64]; s[0] = 0;
+    static const char *const n[6] = {"GOFAST", "TDRIVE", "MONKEY", "RUSHHOUR", "BULLHORN", "MADLAND"};
+    for (int i = 0; i < 6; i++) if (c & (1u << i)) { if (s[0]) strcat(s, " "); strcat(s, n[i]); }
+    return s[0] ? s : "none";
+}
+static uint32_t race_cheats;              /* the cheats on at any time in this race */
 static void lap_report(uint32_t car, int lap, uint32_t ticks) {
     uint32_t code = RD32(car + 0x1e4);
     int track = (int)RD32(RACE_TRACK), laps = (int)RD32(RACE_LAPS);
@@ -100,6 +115,7 @@ static void lap_report(uint32_t car, int lap, uint32_t ticks) {
     char cc[5] = {0}; memcpy(cc, &code, 4);
     for (int i = 0; i < 4; i++) if (cc[i] < 32 || cc[i] > 126) cc[i] = '?';
     rt_log("game: lap %d/%d %u:%02u.%02u (track %d, flags %#x, car %s)", lap, laps, ticks / 64 / 60, ticks / 64 % 60, ticks % 64 * 100 / 64, track, flags, cc);
+    if (race_cheats & CHEATS_UNFAIR) { rt_log("game: lap not sent to the lap records: cheat codes on (%s)", cheat_names(race_cheats)); return; }
 #ifdef __EMSCRIPTEN__
     MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onLap) Module.onLap($0, $1, $2, $3, $4, $5); }, track, flags, (int)code, lap, laps, (int)ticks);
 #endif
@@ -107,6 +123,10 @@ static void lap_report(uint32_t car, int lap, uint32_t ticks) {
 static void lap_watch(void) {
     extern int net_local_car(void);
     static uint32_t seen_car; static int done;             /* laps of seen_car already reported */
+    static uint32_t cheats_was;
+    uint32_t cheats = RD32(CHEATS) & 0xffu;
+    if (cheats != cheats_was) { rt_log("game: cheat codes on: %s", cheat_names(cheats)); cheats_was = cheats; }
+    race_cheats |= cheats;
     int me = net_local_car();
     if (me == -2) return;                                    /* online, own car not known yet */
     int slot = me >= 0 ? me : 0;
@@ -117,8 +137,8 @@ static void lap_watch(void) {
     }
     if (!car) return;
     int n = (int)RD32(car + 0x204);
-    if (car != seen_car) { seen_car = car; done = n; return; }   /* laps from before: not now */
-    if (n < done) done = n;                                  /* a new race, or a restart */
+    if (car != seen_car) { seen_car = car; done = n; race_cheats = cheats; return; }   /* laps from before: not now */
+    if (n < done) { done = n; race_cheats = cheats; }        /* a new race, or a restart */
     uint32_t rs = RD32(REPLAY_STATE);
     static uint32_t rs_was;
     if ((rs == 2 || rs == 4) != (rs_was == 2 || rs_was == 4)) rt_log("game: %s", rs == 2 || rs == 4 ? "a replay plays: its laps aren't the player's" : "the replay is over");
