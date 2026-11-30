@@ -152,6 +152,31 @@ static void lap_watch(void) {
     }
 }
 
+/* The race loop's clock, for the log when the game's frames stop (gpu.c stall_watch, at each
+ * thread dump and a second after it). Races freeze for 5 to 25 s on Android phones with touch
+ * controls, the race loop (0x4c4e40, called from 0x4a37d1) spinning on input polls; these say
+ * which part of its clock stopped:
+ *   the timer callback (0x42dc60) counts its calls at 0x5efdf4, every 2nd at 0x5efdf8, every 4th
+ *   at 0x5efdfc, and then wakes the input thread (0x41d7e4), which reads the controls (0x48f550)
+ *   and counts the reads at 0x79c4ac. The race loop handles the reads up to 0x7d3688 (menu keys
+ *   and the like). Offline the input thread files each read in the player's ring (0x4c6530:
+ *   128 slots of 4 bytes per player, 0x200 apart, at 0x7d3714, a slot's "full" mark at +0x1000,
+ *   the count written per player at 0x7d5718) and counts input frames at 0x560104, not while
+ *   0x560108 holds them or a slot is still full. The race loop runs a physics step per half
+ *   input frame (step count at 0x7d36b0, up to 2 * frames at 0x7d36ac) and draws only when it
+ *   caught up (0x7d3674 is 1 when it didn't). 0x7d369c is the pause menu, 0x7a22dc a pause asked
+ *   for, 0x6fd3a0 the network mode, 0x6fd3b0 split screen, 0x6fd4f4 the local player. */
+void game_stall_state(void) {
+    uint32_t me = RD32(0x6fd4f4u) & 7u, full = 0;
+    for (uint32_t i = 0; i < 128; i++) if (RD32(0x7d4714u + me * 0x200u + 4u * i)) full++;
+    rt_log("game clock: timer %u/%u/%u reads %u handled %u | ring of player %u: written %u, %u slots full | frames %u hold %u/%u | steps %u to %u, no-draw %u | pause %u asked %u, %#x %#x | net %u split %u replay %u",
+        RD32(0x5efdf4u), RD32(0x5efdf8u), RD32(0x5efdfcu), RD32(0x79c4acu), RD32(0x7d3688u),
+        me, RD32(0x7d5718u + 4u * me), full, RD32(0x560104u), RD32(0x560108u), RD32(0x56010cu),
+        RD32(0x7d36b0u), RD32(0x7d36acu), RD32(0x7d3674u),
+        RD32(0x7d369cu), (uint32_t)RD16(0x7a22dcu), RD32(0x7d36a0u), RD32(0x7d36a8u),
+        RD32(0x6fd3a0u), RD32(0x6fd3b0u), RD32(REPLAY_STATE));
+}
+
 #define MODE_LABEL 0x538d48u              /* "%d x %d x %d" */
 static void mode_label(void) {
     static int done;
