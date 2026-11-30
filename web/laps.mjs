@@ -13,13 +13,17 @@
 // still open) is taken only for a name no player has.
 // Replays (replays.mjs): each lap carries its race's id (race, made by the page); when the
 // game's replay of that race comes in, the boards link it on that race's laps (rp, lap, laps).
-// Laps driven with mods on never get here (the page doesn't send them). The page sends them,
-// so a determined cheat can post anything: the checks below only keep out nonsense.
+// The page sends the laps, so a determined cheat can post anything: the checks below only keep
+// out nonsense.
+// Two kinds of boards: the standard ones, and "cheats & mods" (key "track:dir:x") for laps driven
+// with mods on (the page flags them) or with a cheat code on (the runtime flags them), labelled
+// on the board. NFS II SE's flag 32, catch-up, has no setting in NFS3.
 // A replay played in the game isn't a race: builds before 2026-11-18 sent its laps as the
 // watcher's (runtime/game.c now doesn't). A race whose every lap is, to the tick, the same lap of
 // an earlier race (same track, settings and car) is such a replay, and doesn't count (copies).
-// Cheat codes (GOFAST and the like, runtime/game.c): the game doesn't send laps driven with one
-// on. Races driven with one before that, or by a page that still does, don't count either:
+// Cheat codes (GOFAST and the like, runtime/game.c): the game flags laps driven with one on.
+// Races driven with one before that (builds before 2026-11-28 sent them as plain laps, and the
+// ones up to 2026-11-30 didn't send them), or by a page that hides it, are cheat races too:
 // cheats.jsonl next to the laps lists them ({t, race, why}), from the game's replay of the race
 // (replays.mjs, the cheat byte in its config copy) or tools/lap-cheats.mjs.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -27,7 +31,9 @@ import { join } from 'node:path';
 import { badName, cleanName, clientIp, foreignOrigin } from './relay.mjs';
 import { foldName, TOKEN } from './players.mjs';
 
-export const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8, instant: 16 };
+export const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8, instant: 16, mods: 64, cheat: 128 };
+const APART = FLAG.mods | FLAG.cheat;   // laps on the cheats & mods boards
+const boardKey = (r, f) => `${r.track}:${f & FLAG.backward ? 'b' : 'f'}${f & APART ? ':x' : ''}`;
 const TOP = 20;
 const MIN_TICKS = 64 * 20, MAX_TICKS = 64 * 60 * 20;   // 20 s .. 20 min a lap
 
@@ -38,7 +44,7 @@ export function createLaps(dir, players) {
   const races = new Map();            // race id -> its laps
   const sameLap = new Map();          // "track:f:car:lap:ticks" -> the races with that lap
   const copies = new Map();           // race id -> the earlier race it is a replay of
-  const cheats = new Map();           // race id -> why its laps don't count (cheats.jsonl)
+  const cheats = new Map();           // race id -> the cheat its laps were driven with (cheats.jsonl)
   const api = { hasReplay: () => false };   // replays.mjs: is there a replay of this race?
   let cache = null, cacheFor = '', json = null;
 
@@ -81,8 +87,8 @@ export function createLaps(dir, players) {
       try { const c = JSON.parse(line); if (c.race) cheats.set(c.race, c.why || 'cheat'); } catch {}
     }
   } catch {}
-  // a race whose laps don't count from now on (a cheat code was on); false if it already didn't
-  function exclude(race, why) {
+  // a race driven with a cheat code on: its laps go to the cheats & mods boards; false if they were
+  function cheated(race, why) {
     if (!race || cheats.has(race)) return false;
     cheats.set(race, why);
     try { appendFileSync(cheatsFile, JSON.stringify({ t: Date.now(), race, why }) + '\n'); } catch (e) { console.log('[laps] cheats write failed:', e.message); }
@@ -98,15 +104,16 @@ export function createLaps(dir, players) {
     return lo === undefined ? 'n:' + f : lo;
   }
   const hasRp = (r) => !!r.race && api.hasReplay(r.race);
-  // "track:f|b" -> Map(owner -> best lap)
+  const flagsOf = (r) => r.f | (r.race && cheats.has(r.race) ? FLAG.cheat : 0);
+  // "track:f|b[:x]" -> Map(owner -> best lap)
   function boards() {
     const stamp = `${laps.length}:${players.version}`;
     if (cache && cacheFor === stamp) return cache;
     const b = new Map();
     for (const r of laps) {
-      if (r.race && (copies.has(r.race) || cheats.has(r.race))) continue;
+      if (r.race && copies.has(r.race)) continue;
       const o = owner(r); if (!o) continue;
-      const key = `${r.track}:${r.f & FLAG.backward ? 'b' : 'f'}`;
+      const key = boardKey(r, flagsOf(r));
       if (!b.has(key)) b.set(key, new Map());
       const m = b.get(key), had = m.get(o);
       // the same time again: the lap with a replay
@@ -120,7 +127,7 @@ export function createLaps(dir, players) {
     if (json) return json;
     const out = {};
     for (const [key, m] of b) out[key] = [...m.values()].sort((x, y) => x.r.ticks - y.r.ticks || x.r.t - y.r.t).slice(0, TOP)
-      .map(({ o, r }) => ({ ...(o.startsWith('n:') ? {} : { p: o }), n: o.startsWith('n:') ? r.n : players.nameOf(o) || r.n, car: r.car, ticks: r.ticks, f: r.f, t: r.t,
+      .map(({ o, r }) => ({ ...(o.startsWith('n:') ? {} : { p: o }), n: o.startsWith('n:') ? r.n : players.nameOf(o) || r.n, car: r.car, ticks: r.ticks, f: flagsOf(r), t: r.t,
         ...(r.race && api.hasReplay(r.race) ? { rp: r.race, lap: r.lap, ...(r.laps >= r.lap ? { laps: r.laps } : {}) } : {}) }));
     json = JSON.stringify({ boards: out });
     return json;
@@ -142,7 +149,7 @@ export function createLaps(dir, players) {
       let n = cleanName(m?.n);
       // laps: the race's laps. Builds before 2026-11-16 17:50 sent the Single Race menu's setting
       // instead (0 in some modes), so a lap past it is real: a knockout round, say.
-      if (!n || badName(n) || !int(m.track, 0, 63) || !int(m.f, 0, 31) || !int(m.lap, 1, 8) || !int(m.laps, 0, 99)
+      if (!n || badName(n) || !int(m.track, 0, 63) || !int(m.f, 0, 255) || (m.f & ~(31 | APART)) || !int(m.lap, 1, 8) || !int(m.laps, 0, 99)
           || !int(m.ticks, MIN_TICKS, MAX_TICKS) || typeof m.car !== 'string' || !/^[a-z0-9]{1,4}$/.test(m.car)) { res.writeHead(400).end(); return; }
       const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
       let p = null, taken = null;
@@ -158,13 +165,13 @@ export function createLaps(dir, players) {
       } else if (players.nameState(n).state === 'taken') { send(409, { error: 'taken' }); return; }
       const race = typeof m.race === 'string' && /^[a-z0-9]{8,16}$/.test(m.race) ? m.race : null;
       const r = { t: Date.now(), n, ...(p ? { p } : {}), ...(race ? { race } : {}), track: m.track, f: m.f, car: m.car, ticks: m.ticks, lap: m.lap, laps: m.laps, b: String(m.b || '').slice(0, 24) };
-      const o = owner(r), had = o && boards().get(`${r.track}:${r.f & FLAG.backward ? 'b' : 'f'}`)?.get(o);
+      const o = owner(r), had = o && boards().get(boardKey(r, flagsOf(r)))?.get(o);
       try { appendFileSync(join(dir, `laps-${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify(r) + '\n'); } catch (e) { console.log('[laps] write failed:', e.message); }
       keep(r);
       const copy = race && copies.get(race);
       if (copy) console.log(`[laps] ${n}: race ${race} is a replay of race ${copy} (lap ${r.lap}), not counted`);
-      if (race && cheats.has(race)) console.log(`[laps] ${n}: race ${race} doesn't count (${cheats.get(race)})`);
-      send(200, { best: !copy && !(race && cheats.has(race)) && (!had || r.ticks < had.r.ticks), ...(p ? { p, n } : {}), ...(taken ? { taken } : {}) });
+      if (race && cheats.has(race) && !(r.f & FLAG.cheat)) console.log(`[laps] ${n}: race ${race} was driven with ${cheats.get(race)}: on the cheats & mods boards`);
+      send(200, { best: !copy && (!had || r.ticks < had.r.ticks), ...(flagsOf(r) & APART ? { apart: true } : {}), ...(p ? { p, n } : {}), ...(taken ? { taken } : {}) });
     });
   }
 
@@ -184,5 +191,5 @@ export function createLaps(dir, players) {
     return out;
   }
   const changed = () => { json = null; cache = null; };     // a replay came or went
-  return Object.assign(api, { handlePost, handleGet, lapsOf, owner, lapsOfRace, bestRaces, changed, exclude, cheatOf: (race) => cheats.get(race) });
+  return Object.assign(api, { handlePost, handleGet, lapsOf, owner, lapsOfRace, bestRaces, changed, cheated, cheatOf: (race) => cheats.get(race) });
 }

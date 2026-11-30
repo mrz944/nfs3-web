@@ -98,9 +98,11 @@ uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, ui
  * more, 0x4a7fcf), TDRIVE and GO<nn> 2 (drive another car, its number at 0x6fd500), MONKEY 4,
  * RUSHHOUR 8 (more traffic), BULLHORN 0x10 (sound), MADLAND 0x20. The byte is in the race config
  * (0x6fbb40), so it also goes into config.dat and every replay (offset 0x19bc). Laps driven with
- * any of them on but RUSHHOUR and BULLHORN don't go to the lap records. */
+ * any of them on but RUSHHOUR and BULLHORN go to the page with LAP_CHEAT in their flags: they
+ * count on the cheats & mods boards only (web/laps.mjs). */
 #define CHEATS 0x6fd4fcu
 #define CHEATS_UNFAIR 0x27u
+#define LAP_CHEAT 0x80                    /* FLAG.cheat in web/laps.mjs */
 static const char *cheat_names(uint32_t c) {
     static char s[64]; s[0] = 0;
     static const char *const n[6] = {"GOFAST", "TDRIVE", "MONKEY", "RUSHHOUR", "BULLHORN", "MADLAND"};
@@ -114,8 +116,9 @@ static void lap_report(uint32_t car, int lap, uint32_t ticks) {
     int flags = (RD32(RACE_BACKWARD) ? 1 : 0) | (RD32(RACE_MIRRORED) ? 2 : 0) | (RD32(RACE_NIGHT) ? 4 : 0) | (RD32(RACE_WEATHER) ? 8 : 0) | (instant > 0 ? 16 : 0);
     char cc[5] = {0}; memcpy(cc, &code, 4);
     for (int i = 0; i < 4; i++) if (cc[i] < 32 || cc[i] > 126) cc[i] = '?';
+    if (race_cheats & CHEATS_UNFAIR) flags |= LAP_CHEAT;
     rt_log("game: lap %d/%d %u:%02u.%02u (track %d, flags %#x, car %s)", lap, laps, ticks / 64 / 60, ticks / 64 % 60, ticks % 64 * 100 / 64, track, flags, cc);
-    if (race_cheats & CHEATS_UNFAIR) { rt_log("game: lap not sent to the lap records: cheat codes on (%s)", cheat_names(race_cheats)); return; }
+    if (flags & LAP_CHEAT) rt_log("game: a lap with cheat codes on (%s): for the cheats & mods boards", cheat_names(race_cheats));
 #ifdef __EMSCRIPTEN__
     MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onLap) Module.onLap($0, $1, $2, $3, $4, $5); }, track, flags, (int)code, lap, laps, (int)ticks);
 #endif

@@ -1,14 +1,14 @@
 // Lap records driven with a cheat code on (GOFAST and the like, see runtime/game.c): finds them
 // from the game's replays of the races (the cheat byte in the replay's config copy), and lists
-// them in cheats.jsonl next to the laps, where the boards leave them out (web/laps.mjs).
+// them in cheats.jsonl next to the laps: their laps go to the cheats & mods boards (web/laps.mjs).
 //
 //   node tools/lap-cheats.mjs [--data build]              show what it finds
 //   node tools/lap-cheats.mjs --write                     list the races with a cheat in their replay
 //   node tools/lap-cheats.mjs --write --unchecked         and the races without a replay of the players
 //                                                         those were by (nothing to check them by)
 //
-// The server reads cheats.jsonl when it starts: restart it afterwards. To count a race again,
-// delete its line from the file (and restart).
+// The server reads cheats.jsonl when it starts: restart it afterwards. To put a race back on the
+// standard boards, delete its line from the file (and restart).
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';

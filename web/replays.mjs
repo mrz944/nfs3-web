@@ -26,7 +26,7 @@ const AT = { track: 0x196c, backward: 0x1980, mirrored: 0x1984, night: 0x1988, w
 const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8 };
 // the cheat codes typed in the menus (0x6fd4fc in the config, runtime/game.c): GOFAST 1, TDRIVE and
 // GO<nn> 2, MONKEY 4, RUSHHOUR 8, BULLHORN 0x10, MADLAND 0x20. A race with any of them on but
-// RUSHHOUR (more traffic) and BULLHORN (a sound) doesn't count on the boards.
+// RUSHHOUR (more traffic) and BULLHORN (a sound) counts on the cheats & mods boards (laps.mjs).
 export const CHEAT_AT = 0x19bc, CHEATS_UNFAIR = 0x27;
 const CHEAT_NAMES = ['GOFAST', 'TDRIVE', 'MONKEY', 'RUSHHOUR', 'BULLHORN', 'MADLAND'];
 export const cheatNames = (c) => CHEAT_NAMES.filter((_, i) => c & (1 << i)).join(' ');
@@ -77,10 +77,11 @@ export function createReplays(dir, { players, laps }) {
       if (!own.length || own.some((r) => laps.owner(r) !== pl.p)) { send(res, 404, { error: 'no such race' }); return; }
       const r = own[0];
       if (!fits(r)) { send(res, 409, { error: 'another race', info }); return; }
-      // driven with a cheat code on: the race's laps are off the boards, and the replay isn't kept
+      // driven with a cheat code on: the race's laps go to the cheats & mods boards, and the replay
+      // isn't kept (the game would play it back without the cheat, so it wouldn't be that race)
       if (info.cheats & CHEATS_UNFAIR) {
         const why = 'cheat codes on: ' + cheatNames(info.cheats);
-        if (laps.exclude(race, why)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, ${why}: its laps don't count`);
+        if (laps.cheated(race, why)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, ${why}: its laps go to the cheats & mods boards`);
         send(res, 409, { error: 'cheat', why }); return;
       }
       if (have.has(race)) { send(res, 200, { ok: true, had: true }); return; }
