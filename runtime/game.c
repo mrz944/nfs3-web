@@ -156,9 +156,9 @@ static void lap_watch(void) {
 }
 
 /* The race loop's clock, for the log when the game's frames stop (gpu.c stall_watch, at each
- * thread dump and a second after it). Races freeze for 5 to 25 s on Android phones with touch
- * controls, the race loop (0x4c4e40, called from 0x4a37d1) spinning on input polls; these say
- * which part of its clock stopped:
+ * thread dump and a second after it). Races froze on Android phones, the race loop (0x4c4e40,
+ * called from 0x4a37d1) spinning on input polls (game_input_check below); these say which part of
+ * its clock stopped:
  *   the timer callback (0x42dc60) counts its calls at 0x5efdf4, every 2nd at 0x5efdf8, every 4th
  *   at 0x5efdfc, and then wakes the input thread (0x41d7e4), which reads the controls (0x48f550)
  *   and counts the reads at 0x79c4ac. The race loop handles the reads up to 0x7d3688 (menu keys
@@ -169,15 +169,65 @@ static void lap_watch(void) {
  *   input frame (step count at 0x7d36b0, up to 2 * frames at 0x7d36ac) and draws only when it
  *   caught up (0x7d3674 is 1 when it didn't). 0x7d369c is the pause menu, 0x7a22dc a pause asked
  *   for, 0x6fd3a0 the network mode, 0x6fd3b0 split screen, 0x6fd4f4 the local player. */
+#define RING_MARK(p, i) (0x7d4714u + 0x200u * (uint32_t)(p) + 4u * (uint32_t)(i))
+#define RING_WRITTEN(p) (0x7d5718u + 4u * (uint32_t)(p))
+#define RING_TAKEN 0x7d5714u                /* inputs the race loop took (0x4c67a0) */
+#define RING_AHEAD 0x7d573cu                /* how far the input thread may run ahead (4 offline) */
+#define RING_PLAYERS 0x6fd514u
+#define IN_FRAMES 0x560104u
+#define STEPS 0x7d36b0u
+#define STEPS_TO 0x7d36acu
+#define NET_MODE 0x6fd3a0u
 void game_stall_state(void) {
-    uint32_t me = RD32(0x6fd4f4u) & 7u, full = 0;
-    for (uint32_t i = 0; i < 128; i++) if (RD32(0x7d4714u + me * 0x200u + 4u * i)) full++;
-    rt_log("game clock: timer %u/%u/%u reads %u handled %u | ring of player %u: written %u, %u slots full | frames %u hold %u/%u | steps %u to %u, no-draw %u | pause %u asked %u, %#x %#x | net %u split %u replay %u",
+    uint32_t me = RD32(0x6fd4f4u) & 7u, full = 0, w = RD32(RING_WRITTEN(me));
+    for (uint32_t i = 0; i < 128; i++) if (RD32(RING_MARK(me, i))) full++;
+    rt_log("game clock: timer %u/%u/%u reads %u handled %u | ring of player %u: written %u, taken %u, ahead %u, %u slots full, the next %s | frames %u hold %u/%u | steps %u to %u, no-draw %u | pause %u asked %u, %#x %#x | net %u split %u replay %u",
         RD32(0x5efdf4u), RD32(0x5efdf8u), RD32(0x5efdfcu), RD32(0x79c4acu), RD32(0x7d3688u),
-        me, RD32(0x7d5718u + 4u * me), full, RD32(0x560104u), RD32(0x560108u), RD32(0x56010cu),
-        RD32(0x7d36b0u), RD32(0x7d36acu), RD32(0x7d3674u),
+        me, w, RD32(RING_TAKEN), RD32(RING_AHEAD), full, RD32(RING_MARK(me, w & 0x7fu)) ? "full" : "free",
+        RD32(IN_FRAMES), RD32(0x560108u), RD32(0x56010cu),
+        RD32(STEPS), RD32(STEPS_TO), RD32(0x7d3674u),
         RD32(0x7d369cu), (uint32_t)RD16(0x7a22dcu), RD32(0x7d36a0u), RD32(0x7d36a8u),
-        RD32(0x6fd3a0u), RD32(0x6fd3b0u), RD32(REPLAY_STATE));
+        RD32(NET_MODE), RD32(0x6fd3b0u), RD32(REPLAY_STATE));
+}
+
+/* Races that froze for good on Android phones (Player4351, 2026-11-30: written 1111, frames 1110,
+ * steps 2222 to 2221, one slot full) had the input thread's next slot still marked full. It only
+ * writes a free slot, so it dropped every input from then on, the input frames stopped and the
+ * race loop waited for them forever (the pause menu still worked: it doesn't use the ring). That
+ * slot held the input from 128 before, which the race loop took long ago: the input thread may
+ * run at most 4 ahead (0x4c6ae0). Its mark comes back after the race loop cleared it when the
+ * input thread's stores reach the race loop's core out of order: the frame count (0x4c6689)
+ * before the "full" mark (0x4c65bc). An ARM CPU may do that (x86 never does), and the race loop,
+ * spinning on the frame count, takes the input within nanoseconds, so it clears the mark first.
+ * The game never reads a mark but there, so clearing a stale one is safe: the stall watcher
+ * (gpu.c) looks every 100 ms, and when the race loop has waited with the next slot marked full
+ * twice in a row without a new input, the mark goes. A frozen race becomes a ~0.2 s hitch.
+ * RT_TEST_STALE_MARK=<n>: tests put a stale mark 8 slots ahead once n inputs are written;
+ * RT_RING_FIX=0 leaves stale marks alone (to see the freeze). */
+void game_input_check(void) {
+    static uint32_t was_w[8]; static uint8_t was[8]; static unsigned cleared; static int test = -1, fix = -1;
+    if (fix < 0) fix = !getenv("RT_RING_FIX") || atoi(getenv("RT_RING_FIX"));
+    if (RD32(NET_MODE) > 1) return;                          /* online: no ring (0x48fa14) */
+    uint32_t n = RD32(RING_PLAYERS); if (n > 8) n = 8;
+    if (test < 0) test = getenv("RT_TEST_STALE_MARK") ? atoi(getenv("RT_TEST_STALE_MARK")) : 0;
+    if (test > 0 && n && RD32(RING_WRITTEN(RD32(0x6fd4f4u) & 7u)) >= (uint32_t)test) {
+        uint32_t me = RD32(0x6fd4f4u) & 7u, w = RD32(RING_WRITTEN(me));
+        WR32(RING_MARK(me, (w + 8u) & 0x7fu), 1);
+        rt_log("game: test: input slot %u of player %u marked full ahead of time (written %u)", (w + 8u) & 0x7fu, me, w);
+        test = 0;
+    }
+    if (!fix) return;
+    int waiting = RD32(STEPS) > RD32(STEPS_TO);
+    for (uint32_t p = 0; p < n; p++) {
+        uint32_t w = RD32(RING_WRITTEN(p)), slot = w & 0x7fu;
+        if (!waiting || !RD32(RING_MARK(p, slot)) || w - RD32(RING_TAKEN) > 64u) { was[p] = 0; continue; }
+        if (!was[p] || was_w[p] != w) { was[p] = 1; was_w[p] = w; continue; }
+        WR32(RING_MARK(p, slot), 0);
+        was[p] = 0;
+        if (++cleared <= 20 || cleared % 100 == 0)
+            rt_log("game: input slot %u of player %u was still marked full, its input long taken (written %u, taken %u, frames %u, steps %u to %u): cleared, the race carries on (%u so far)",
+                slot, p, w, RD32(RING_TAKEN), RD32(IN_FRAMES), RD32(STEPS), RD32(STEPS_TO), cleared);
+    }
 }
 
 #define MODE_LABEL 0x538d48u              /* "%d x %d x %d" */
