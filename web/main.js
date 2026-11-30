@@ -2145,6 +2145,12 @@ async function init() {
     net.useWorker = localStorage.getItem('nfs3.networker') === '1';
   } catch {}
   log('build', buildInfo.built || '?');
+  // the room's own Start Game (people in a room scrolled down to it missed the one in the menu):
+  // the same button, shown and enabled with it
+  const roomStart = $('room-start'), syncRoomStart = () => { roomStart.hidden = $('start').hidden; roomStart.disabled = $('start').disabled; };
+  new MutationObserver(syncRoomStart).observe($('start'), { attributes: true, attributeFilter: ['hidden', 'disabled'] });
+  syncRoomStart();
+  roomStart.addEventListener('click', () => $('start').click());
   const modsUi = setupMods({ gameRoot: () => gameDir(), log, hasGame }).catch((e) => log('mods:', e.message));
   const refresh = async () => {
     const ok = await hasGame();

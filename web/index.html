@@ -216,6 +216,7 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   #share { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
   #share code { background: #010624; box-shadow: inset 2px 2px 0 #000, inset -2px -2px 0 #34489c; padding: 6px 8px; word-break: break-all; flex: 1 1 240px; color: var(--gold); font: 11px var(--ui); }
   .howto { font-size: 12px; color: #d0daff; }
+  #room-start { display: inline-flex; margin-top: 10px; }
   .howto b { color: #fff; font-weight: bold; }
 
   /* ---------------------------------------------------------- 1998 extras */
@@ -533,7 +534,8 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
             <ul id="members"></ul>
             <p id="best-host" class="muted"></p>
             <div id="share"><code id="share-link"></code><button id="copy-link" class="small secondary">Copy invite link</button></div>
-            <p class="howto">Everyone clicks <b>Start Game</b>. In the game: <b>Connect Players → Network IPX</b>. One player
+            <button id="room-start" class="mbtn go" hidden>Start Game</button>
+            <p class="howto">Everyone clicks <b>Start Game</b> (here, or at the top of the page). In the game: <b>Connect Players → Network IPX</b>. One player
               (ideally the best host) picks <b>Create Game</b>; the others choose the game under <b>Games Available</b>
               and click <b>Join Game</b>. For two players, <b>Peer-to-Peer</b> gives both players the same responsiveness.</p>
           </section>
