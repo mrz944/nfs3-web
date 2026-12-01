@@ -2,7 +2,11 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-01", "items": [
+      ["improved", "Android phones: the short stops in races that the fix of 30 November left are gone too. The phone took in the game's controls out of order, and it no longer does."]
+    ] },
     { "date": "2026-11-30", "items": [
+      ["fixed", "Android phones: races could freeze for good, with the picture and the controls stuck while the pause menu still worked. The race now carries on after a short stop."],
       ["new", "Lap Records: laps driven with a cheat code (GOFAST, TDRIVE, MONKEY or MADLAND) or with mods on count again, on boards of their own under Cheats & mods, tagged CHT and MOD. The cheat laps taken off the boards on 28 November are back there."],
       ["improved", "Online rooms have their own Start Game button, under the invite link, so you don't have to scroll back up to the menu."]
     ] },
