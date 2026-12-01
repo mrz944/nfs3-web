@@ -1070,11 +1070,11 @@ function watchPads() {
     if (gameStarted && pads.length && !padsAtStart) { el.textContent = `${padName(pads[0])} connected: reload the page to drive with it.`; return; }
     if (gameStarted) return;
     el.textContent = !settings.pads ? ''
-      : pads.length ? `Controller: ${pads.map(padName).join(', ')}. Set it up in Options › Controllers.` : 'Controller or wheel? Press any button on it before Start.';
+      : pads.length ? `Controller: ${pads.map(padName).join(', ')}. It drives right away (change it in the game's Options › Controllers).` : 'Controller or wheel? Start Game asks for a press on it.';
   };
   watchPads.show = show;
   window.addEventListener('gamepadconnected', (e) => { log(`controller connected: ${e.gamepad.id} (${e.gamepad.mapping || 'raw'} mapping, ${e.gamepad.axes.length} axes, ${e.gamepad.buttons.length} buttons)`); show();
-    if (gameStarted && !padsAtStart) { rememberPad(); $('hint').textContent = 'Controller connected: reload the page to drive with it (the game looks for controllers at start)'; $('hint').hidden = false; } });
+    if (gameStarted && !padsAtStart) { $('hint').textContent = 'Controller connected: reload the page to drive with it (the game looks for controllers at start)'; $('hint').hidden = false; } });
   window.addEventListener('gamepaddisconnected', show);
   show();
 }
@@ -1198,36 +1198,33 @@ const phase = {};
 const mark = (k) => { if (phase[k] == null) phase[k] = Math.round(performance.now() / 100) / 10; };
 
 // The game looks for controllers once, a moment after Start, and the browser only shows one after
-// a button press. A browser that played with a controller before waits for it here (or for "Play
-// without the controller"): a game started without it also saves its settings without the
-// controller's buttons, and the player has to set them up again.
-const PAD_KEY = 'nfs3.pad';
+// a button press. With Gamepads and wheels on and no controller seen yet, Start waits over the
+// whole page for a press on one (or "Start without it", Enter or Esc) before anything loads. Not on
+// phones: there the touch controls are the controller, and tilt steering has to be asked for
+// inside the Start tap.
 function waitForPad() {
-  let want = '';
-  try { want = localStorage.getItem(PAD_KEY) || ''; } catch {}
-  if (!want || !settings.pads || padList().length || touchWanted()) return Promise.resolve();
-  const t0 = performance.now();
-  status(`Press any button on your controller (${want}) to drive with it…`);
-  $('pad-skip').hidden = false;
+  const box = $('padask'), t0 = performance.now();
   return new Promise((done) => {
-    const finish = (why) => {
-      clearInterval(poll); clearTimeout(limit); $('pad-skip').hidden = true;
-      log(`controller: ${why} after ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-      done();
+    let timer = 0;
+    const end = (why) => {
+      clearInterval(timer); removeEventListener('gamepadconnected', check); removeEventListener('keydown', key, true);
+      box.hidden = true; log(`controller prompt: ${why} after ${((performance.now() - t0) / 1000).toFixed(1)} s`); done();
     };
-    const poll = setInterval(() => { if (padList().length) finish(`${padName(padList()[0])} found`); }, 100);
-    const limit = setTimeout(() => finish('none pressed, starting without'), 20e3);
-    $('pad-skip').onclick = () => { try { localStorage.removeItem(PAD_KEY); } catch {} finish('the player started without it'); };
+    const check = () => { const p = padList(); if (p.length) end(`${padName(p[0])} pressed`); };
+    const key = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); end('started without one'); } };
+    $('padask-skip').onclick = () => end('started without one');
+    addEventListener('gamepadconnected', check); addEventListener('keydown', key, true);
+    timer = setInterval(check, 100);                       // some browsers only fill getGamepads() a moment later
+    box.hidden = false; $('padask-skip').focus();
+    check();
   });
 }
-const rememberPad = () => { const p = padList()[0]; if (p) try { localStorage.setItem(PAD_KEY, padName(p)); } catch {} };
 
 async function start() {
   $('start').disabled = true;
-  mark('click');
-  await waitForPad();
+  if (settings.pads && !padList().length && !touchWanted() && !new URLSearchParams(location.search).has('autostart')) await waitForPad();
+  mark('click');                                                     // after the controller prompt: the load phases stay the game's
   padsAtStart = padList().length;
-  if (padsAtStart) rememberPad();
   // phones: the touch controls are the game's controller, unless a real one is connected
   touchPad.on = touchWanted() && !padsAtStart;
   if (touchPad.on && settings.touchSteer === 'tilt') askTilt();      // still inside the Start tap
