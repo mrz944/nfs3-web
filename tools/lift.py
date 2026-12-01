@@ -34,14 +34,28 @@ COND = {
     "jp": "(pf)", "jnp": "(!pf)", "js": "(sf)", "jns": "(!sf)",
 }
 
+# Memory fences put in before an instruction, per module. Guest memory is plain wasm memory, and
+# an x86 CPU keeps one thread's stores in order where an ARM CPU may not; the guest code counts on
+# x86's order in a few places, which then need a fence (GUEST_FENCE in runtime/lifted.h).
+FENCE_BEFORE = {
+    "nfs3": {
+        # The input thread marks an input ring slot full (0x4c65bc), then counts it written and
+        # the race loop's frames up (0x4c65ed on). Seen in the wrong order, the race loop took the
+        # input and cleared the mark before the mark landed: the slot stayed full and every later
+        # input was dropped (Android phones; runtime/game.c game_input_check).
+        0x4C65EA: "the input slot's full mark before its counts",
+    },
+}
+
 
 class Unsupported(Exception):
     pass
 
 
 class Emitter:
-    def __init__(self, prog):
+    def __init__(self, prog, modname="nfs3"):
         self.prog = prog
+        self.fences = FENCE_BEFORE.get(modname, {})
         self.img = prog.img
         self.unsupported = collections.Counter()
         self.func_set = set(prog.funcs)
@@ -588,6 +602,8 @@ class Emitter:
                 except Unsupported as e:
                     self.unsupported[ins.mnem] += 1
                     code = [f"x86_trap(c, 0x{ins.addr:X}u, \"unsupported: {ins.text}\"); return; /* {e} */"]
+                if ins.addr in self.fences:
+                    out.append(f"    GUEST_FENCE();   /* {self.fences[ins.addr]} */")
                 out.append(f"    /* {ins.addr:08X} {ins.text} */")
                 out.extend("    " + line for line in code)
             last = ins_list[-1] if ins_list else None
@@ -640,7 +656,7 @@ def main(exe, outdir, seeds=(), modname="nfs3", base=None):
     img = Image(exe, base)
     prog = Program(img)
     prog.run(seeds)
-    em = Emitter(prog)
+    em = Emitter(prog, modname)
     os.makedirs(outdir, exist_ok=True)
     funcs = sorted(prog.funcs.values(), key=lambda f: f.start)
     hdr = ["#pragma once", '#include "cpu.h"', '#include "lifted.h"'] + [f"void f_{f.start:08X}(CPU *c);" for f in funcs]
