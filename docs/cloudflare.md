@@ -29,7 +29,7 @@ Run these commands once, after authorization:
 
 ```sh
 mkdir -p build/cloudflare
-build/bin/cloudflared tunnel create --credentials-file build/cloudflare/credentials.json nfs3-web
+build/bin/cloudflared tunnel create --credentials-file build/cloudflare/credentials.json <tunnel>
 cp deploy/cloudflared.yml.example build/cloudflare/config.yml
 ```
 
@@ -41,7 +41,7 @@ Validate the configuration, then add the DNS route:
 
 ```sh
 build/bin/cloudflared tunnel --config build/cloudflare/config.yml ingress validate
-build/bin/cloudflared tunnel route dns nfs3-web nfs3.xyz
+build/bin/cloudflared tunnel route dns <tunnel> nfs3.xyz
 ```
 
 If the apex already has an A, AAAA or CNAME record, review and replace only
@@ -68,15 +68,13 @@ multiplayer.
 
 Official instructions: [Create a locally managed tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/).
 
-## Services on this host
+## Services
 
-The deployed tunnel is `nfs3-web` (UUID `2c13c682-df56-4834-8e37-8eced7a39e88`).
-Its live config and credentials are in the git-ignored `build/cloudflare/`
+The tunnel's live config and credentials are in the git-ignored `build/cloudflare/`
 directory. Keep that directory when cleaning build outputs. The services are
-`nfs-classics-web@nfs3-webgl` and `nfs-classics-web-tunnel@nfs3-webgl`
+`nfs-classics-web@<checkout>` and `nfs-classics-web-tunnel@<checkout>`
 (`deploy/systemd/README.md`).
 
-If OpenSnitch filtering is re-enabled, allow the executable the tunnels run,
-`~/.local/bin/cloudflared` (and `build/bin/cloudflared` for the setup commands
-above). An existing denial for a cloudflared path prevented both DNS resolution
-and tunnel authentication during setup.
+A firewall that filters programs must allow cloudflared (`~/.local/bin/cloudflared`
+for the tunnels, `build/bin/cloudflared` for the setup commands above), or DNS
+resolution and tunnel authentication fail.
