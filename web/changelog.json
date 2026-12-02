@@ -2,6 +2,9 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-02", "items": [
+      ["fixed", "Controllers: the gas and the brake work at the same time, and steering no longer takes away gas. The game read both from one axis of the controller, so pressing both did nothing and the stick's up and down mixed in. Start Game now gives them an axis each in the game's controller setup (Options → Controllers shows Axis Z for both): the gas trigger or pedal on one, the brake on the other, also for the phone's touch controls. A setup of your own stays as it is."]
+    ] },
     { "date": "2026-12-01", "items": [
       ["improved", "Android phones: the short stops in races that the fix of 30 November left are gone too. The phone took in the game's controls out of order, and it no longer does."],
       ["improved", "Controllers: with Gamepads and wheels on, Start Game asks for a press on your controller or wheel first, so the game always gets it. Before, it only waited if this browser had seen one before, and for 20 seconds at most. Start without it, Enter or Esc skips."]
