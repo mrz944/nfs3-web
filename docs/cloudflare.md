@@ -1,9 +1,11 @@
 # Public hosting at nfs3.xyz
 
 Cloudflare terminates public HTTPS on port 443 and forwards requests through
-`cloudflared` to the game at `http://127.0.0.1:8080`. The game server does not
-listen on local port 443. The same tunnel carries game downloads and the `/net`
-WebSocket relay.
+`cloudflared` to the game server on its local port (set in
+`~/.config/nfs-classics-web/<checkout>.env`).
+The game server does not listen on local port 443. The same tunnel carries the
+page, the lobby and the `/net` WebSocket relay; the game files come from R2
+(`docs/r2.md`, `web/game-source.json`).
 
 ## Authorize the domain
 
@@ -47,20 +49,22 @@ the web record that conflicts with this route. Preserve unrelated DNS records.
 
 ## Run
 
-Keep these two processes running, in separate terminals or managed services:
+The server and the tunnel run as systemd user services, with the other games'
+sites and the staging sites: `deploy/systemd/README.md` (ports, commands, a new
+host). In short:
 
 ```sh
-node web/serve.mjs 8080 --game game
-build/bin/cloudflared tunnel --config build/cloudflare/config.yml run
+systemctl --user restart nfs-classics-web@nfs3-webgl          # after ./build-web.sh or server changes
+journalctl --user -u nfs-classics-web@nfs3-webgl -f           # its output
 ```
 
 Visit `https://nfs3.xyz/`. Players download the game automatically. Their
 browser storage is specific to this domain, so switching from the old
 Tailscale URL requires another initial download.
 
-Check that `/`, `/dist/nfs3.wasm`, and `/__dev/game/nfs3.exe` return HTTP 200
-and preserve the server's COOP/COEP headers. Verify `/net` connects in the
-browser before testing multiplayer.
+Check that `/` and `/dist/nfs3.wasm` return HTTP 200 and preserve the server's
+COOP/COEP headers. Verify `/net` connects in the browser before testing
+multiplayer.
 
 Official instructions: [Create a locally managed tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/).
 
@@ -68,17 +72,11 @@ Official instructions: [Create a locally managed tunnel](https://developers.clou
 
 The deployed tunnel is `nfs3-web` (UUID `2c13c682-df56-4834-8e37-8eced7a39e88`).
 Its live config and credentials are in the git-ignored `build/cloudflare/`
-directory. Keep that directory when cleaning build outputs.
+directory. Keep that directory when cleaning build outputs. The services are
+`nfs-classics-web@nfs3-webgl` and `nfs-classics-web-tunnel@nfs3-webgl`
+(`deploy/systemd/README.md`).
 
-Both user services are enabled; user lingering is already enabled on this host,
-so they start at boot and keep running after logout:
-
-```sh
-systemctl --user status nfs3-web nfs3-cloudflare
-systemctl --user restart nfs3-web nfs3-cloudflare
-journalctl --user -u nfs3-cloudflare -f
-```
-
-If OpenSnitch filtering is re-enabled, allow the executable
-`/home/cyberdev/DEV/nfs3-webgl/build/bin/cloudflared`. An existing denial for
-this path prevented both DNS resolution and tunnel authentication during setup.
+If OpenSnitch filtering is re-enabled, allow the executable the tunnels run,
+`~/.local/bin/cloudflared` (and `build/bin/cloudflared` for the setup commands
+above). An existing denial for a cloudflared path prevented both DNS resolution
+and tunnel authentication during setup.
