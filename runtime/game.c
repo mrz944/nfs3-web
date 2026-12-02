@@ -36,6 +36,20 @@
  * config.dat never keeps it. Online the other players' games don't run it, but each player's
  * game is the authority for its own car (net.c). Laps driven with it carry LAP_GEARS.
  *
+ * Speedrun tuning (RT_TUNING=1, the start page's setting): the Car Tuning a speedrun.com NFS3 guide
+ * (Ewil's) gives, for any car: engine +100%, brake balance -100% (front), steering speed +100%,
+ * gear ratios -100% (the highest top speed), suspension +100% (stiff), aerodynamics +100%, tyres
+ * +100%, and its exceptions: gear ratios -60% on Rocky Pass and The Summit, brake balance +100%
+ * on Redrock Ridge (its hairpin), tyres -100% in the rain, suspension -100% with GOFAST. The
+ * Car Tuning screen keeps its sliders as 7 floats (0x5e10e0; maximum 0x55d040, minimum 0x55d05c,
+ * default 0x55d024: engine 0..2, brake balance -0.2..0.2, steering 0.8..1.2, gear ratios
+ * 0.85..1.15, suspension 0.5..1.5, aerodynamics 0..2, tyres 0..2), and each player's record in
+ * the player config (+0x50 of the 0x6c records at 0x6fd2bc, saved in config.dat) holds the ones a
+ * race uses: the race setup copies them into the player's block (+0x40, 0x473830; the defaults
+ * in the modes where the game allows no tuning), which the car reads while it drives. While the
+ * setting is on, the local players' blocks hold the guide's values where the game allows tuning
+ * (so replays have them too), and config.dat gets the race's own.
+ *
  * The graphics options list each mode as "W x H x depth" (format at 0x538d48), the depth from
  * the Voodoo2 driver, which only did 16-bit colour. Here every frame is drawn in 32-bit colour
  * (runtime/gpu.c), so the label says 32; the mode's own depth value is left alone.
@@ -76,6 +90,10 @@ static int32_t steer_orig[8]; static uint8_t steer_held[8];
 static int smart = -1;
 static uint32_t gear_orig[8];                    /* the word before GEAR_ON went there */
 static float rdf(uint32_t a) { float f; memcpy(&f, G + a, 4); return f; }
+#define TUNE_BLOCK(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x40u)   /* speedrun tuning: 7 floats */
+static int tuning = -1;
+static float tune_orig[8][7], tune_set[7];             /* the race's values; the ones put there */
+static uint8_t tune_held[8];
 
 
 static void instant_steering(void) {
@@ -97,7 +115,7 @@ static void instant_steering(void) {
 /* the game writing fedata/config/config.dat: the bytes it puts there, at file offset pos;
  * returns a copy with the steering words the game had (NULL: write them as they are) */
 uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, uint32_t n) {
-    if ((instant <= 0 && smart <= 0) || pos < 0) return NULL;
+    if ((instant <= 0 && smart <= 0 && tuning <= 0) || pos < 0) return NULL;
     size_t l = strlen(path);
     if (l < 10 || strcasecmp(path + l - 10, "config.dat")) return NULL;
     uint8_t *out = NULL;
@@ -114,6 +132,16 @@ uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, ui
             }
         }
     }
+    for (int k = 0; k < 8; k++) {                           /* speedrun tuning: the race's own values */
+        if (!tune_held[k]) continue;
+        int64_t at = (int64_t)(TUNE_BLOCK(k) - CONFIG_BASE) - pos;
+        const uint8_t *own = (const uint8_t *)tune_orig[k];
+        for (int i = 0; i < 28; i++) {
+            if (at + i < 0 || at + i >= n) continue;
+            if (!out) { out = malloc(n); if (!out) return NULL; memcpy(out, buf, n); }
+            out[at + i] = own[i];
+        }
+    }
     return out;
 }
 
@@ -125,6 +153,46 @@ uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, ui
 #define RACE_WEATHER 0x6fd4ccu
 #define RACE_LAPS 0x6fd4b4u
 #define REPLAY_STATE 0x7cda58u
+
+/* ------------------------------------------------------------ speedrun tuning (see the top) */
+static void speedrun_tune(float out[7]) {
+    /* the guide's percentages, -100..100 for each slider */
+    int track = (int)RD32(RACE_TRACK);
+    float pct[7] = { 100, -100, 100, -100, 100, 100, 100 };
+    if (track == 3 || track == 7) pct[3] = -60;              /* Rocky Pass, The Summit */
+    if (track == 1) pct[1] = 100;                            /* Redrock Ridge */
+    if (RD32(RACE_WEATHER)) pct[6] = -100;
+    if (RD32(0x6fd4fcu) & 1) pct[4] = -100;                  /* the GOFAST cheat (CHEATS below) */
+    for (int i = 0; i < 7; i++) {
+        float def = rdf(0x55d024u + 4u * (uint32_t)i), hi = rdf(0x55d040u + 4u * (uint32_t)i), lo = rdf(0x55d05cu + 4u * (uint32_t)i);
+        out[i] = def + (pct[i] >= 0 ? hi - def : def - lo) * pct[i] / 100.0f;
+    }
+}
+static void speedrun_tuning(void) {
+    if (tuning < 0) { tuning = getenv("RT_TUNING") && atoi(getenv("RT_TUNING")); if (tuning) rt_log("game: speedrun tuning"); }
+    if (!tuning) return;
+    extern int net_local_car(void);
+    int me = net_local_car();
+    if (me == -2) return;
+    uint32_t rs = RD32(REPLAY_STATE);
+    if (rs == 2 || rs == 4) return;                          /* a replay: as it was driven */
+    /* where the game allows tuning (0x473812): not with more than two players on a screen, not in
+     * modes 1 and 2 (0x6fd3b8) */
+    uint32_t mode = RD32(0x6fd3b8u);
+    int allowed = RD32(SPLIT_SCREEN) <= 1 && mode != 1 && mode != 2;
+    float want[7]; speedrun_tune(want);
+    for (int k = 0; k < 8; k++) {
+        int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
+        uint8_t *blk = G + TUNE_BLOCK(k);
+        int ours = tune_held[k] && !memcmp(blk, tune_set, sizeof want);
+        if (local && allowed) {
+            if (!memcmp(blk, want, sizeof want)) continue;
+            if (!ours) { memcpy(tune_orig[k], blk, sizeof want); tune_held[k] = 1; }   /* the race's own */
+            memcpy(blk, want, sizeof want);
+        } else if (ours) { memcpy(blk, tune_orig[k], sizeof want); tune_held[k] = 0; }
+    }
+    memcpy(tune_set, want, sizeof want);
+}
 
 /* ------------------------------------------------- smarter automatic gearbox (see the top) */
 /* how hard gear g pushes the car at speed v (m/s), as the engine step works it out; -1 past the
@@ -382,6 +450,7 @@ void game_frame(void) {
     mode_label();
     instant_steering();
     smart_gears();
+    speedrun_tuning();
     lap_watch();
     static int locked = -1;
     if (locked < 0) { locked = getenv("RT_LOCKED") && atoi(getenv("RT_LOCKED")); if (!locked) rt_log("game: everything unlocked (bonus cars and Empire City)"); }

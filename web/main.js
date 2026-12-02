@@ -515,9 +515,9 @@ async function writeBytes(dir, name, bytes) { await writeFile(dir, name, exact(b
 // when the game starts: intro movies (nfs3.ini NoMovies), fullscreen, the fps counter, the
 // resolutions the game offers (RT_SCREEN, glide.c), the render scale (gpu.c), unlocks
 // (RT_LOCKED, game.c), instant steering (RT_INSTANT_STEER, game.c), the smarter automatic gearbox
-// (RT_SMART_GEARS, game.c), controllers, volume and the
+// (RT_SMART_GEARS, game.c), speedrun tuning (RT_TUNING, game.c), controllers, volume and the
 // touch controls (setupTouch: steering, size, side, gear buttons; on phones and tablets only).
-const SETTINGS_DEFAULT = { fullscreen: false, fps: false, movies: false, unlock: true, instant: false, gears: false, pads: false, screen: '1920x1080', quality: '1', volume: 100,
+const SETTINGS_DEFAULT = { fullscreen: false, fps: false, movies: false, unlock: true, instant: false, gears: false, tuning: false, pads: false, screen: '1920x1080', quality: '1', volume: 100,
   touchSteer: 'buttons', touchSize: 'auto', touchSwap: false, touchGears: false };
 const settings = { ...SETTINGS_DEFAULT };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('nfs3.settings') || '{}')); } catch {}
@@ -1299,7 +1299,7 @@ async function start() {
   const dev = await deviceInfo();
   log('device:', Object.entries(dev).map(([k, v]) => `${k}=${v}`).join(' '));
   if (dev.software) log('WARNING: the browser renders without the GPU (hardware acceleration is off or blocked); expect low frame rates');
-  track('start', { online: !!net.id, instant: !!settings.instant, gears: !!settings.gears, gpu: String(dev.gpu || ''), dpr: dev.dpr, cores: dev.cores, software: !!dev.software });
+  track('start', { online: !!net.id, instant: !!settings.instant, gears: !!settings.gears, tuning: !!settings.tuning, gpu: String(dev.gpu || ''), dpr: dev.dpr, cores: dev.cores, software: !!dev.software });
   if (net.id) track('online_start', { players: net.peers.size + 1 });
   if (net.id) log(`online: room ${net.room} "${net.info?.name}", ${net.peers.size + 1} player(s), node ${net.id}`);
   log('loading dist/nfs3.js');
@@ -1317,7 +1317,7 @@ async function start() {
       log('ERROR game exited, code', code); track('error', { kind: 'exit', msg: 'code ' + code }); gameStopped('The game closed itself (see the log). Reload the page to start again.');
     },
     // the screen in pixels, landscape: the game offers the resolutions that fit (glide.c)
-    arguments: ['/opfs/nfs3', `RT_SCREEN=${settings.screen === 'auto' ? screenPixels() : settings.screen}`, ...(settings.unlock ? [] : ['RT_LOCKED=1']), ...(settings.instant ? ['RT_INSTANT_STEER=1'] : []), ...(settings.gears ? ['RT_SMART_GEARS=1'] : [])],
+    arguments: ['/opfs/nfs3', `RT_SCREEN=${settings.screen === 'auto' ? screenPixels() : settings.screen}`, ...(settings.unlock ? [] : ['RT_LOCKED=1']), ...(settings.instant ? ['RT_INSTANT_STEER=1'] : []), ...(settings.gears ? ['RT_SMART_GEARS=1'] : []), ...(settings.tuning ? ['RT_TUNING=1'] : [])],
     // controllers before the game looks for them (it does once, right at start)
     preRun: [(m) => { try { writePads(m); } catch {} }],
     print: (t) => console.log(t),
