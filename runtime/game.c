@@ -21,6 +21,21 @@
  * while a replay plays: its player blocks are the race's (restored from the file, 0x4bcb40), so it
  * steers as it was driven.
  *
+ * Smarter automatic gearbox (RT_SMART_GEARS=1, the start page's setting): the game's automatic
+ * (0x4a90a0, run each physics tick for a car whose player block says automatic, +0x1c = 1) goes
+ * up a gear at 7/8 of the redline and down only to the next gear, so it shifts up early, uses
+ * every gear (some cars have one that pulls less than the gear above it, the Ferrari 355's 4th),
+ * and comes down late out of corners. This one takes, each tick, the gear that pushes the car
+ * hardest at its speed, as the engine step (0x4aaed1) works it out: the torque curve at that
+ * gear's rpm (0x4a8a99) times the gear's factor (car +0x56c, ratio and efficiency), at most 10
+ * in first and 8 above (the tyres' grip), and none from a gear past its redline. lift.py calls
+ * game_auto_gearbox first (HOOK_ENTRY), which does the work when the car's player block has
+ * GEAR_ON at +0x08 (a word the game leaves alone, 0 in every block): the local players' blocks
+ * get it while the setting is on, as instant steering's word, so replays (a copy of the race
+ * config, player blocks and all, restored when one plays) drive it the same way for anyone, and
+ * config.dat never keeps it. Online the other players' games don't run it, but each player's
+ * game is the authority for its own car (net.c). Laps driven with it carry LAP_GEARS.
+ *
  * The graphics options list each mode as "W x H x depth" (format at 0x538d48), the depth from
  * the Voodoo2 driver, which only did 16-bit colour. Here every frame is drawn in 32-bit colour
  * (runtime/gpu.c), so the label says 32; the mode's own depth value is left alone.
@@ -39,6 +54,7 @@
 #include "rt.h"
 #include <string.h>
 #include <strings.h>
+#include <math.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <emscripten/threading.h>
@@ -53,6 +69,14 @@
 #define SPLIT_SCREEN 0x6fd3b0u           /* 1 with two players on one screen */
 static int instant = -1;
 static int32_t steer_orig[8]; static uint8_t steer_held[8];
+#define GEAR_WORD(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x08u)
+#define GEAR_ON 0x52414547u                     /* "GEAR" */
+#define TRANSMISSION(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x1cu)   /* 1 automatic */
+#define LAP_GEARS 0x20                           /* FLAG.gears in web/laps.mjs */
+static int smart = -1;
+static uint32_t gear_orig[8];                    /* the word before GEAR_ON went there */
+static float rdf(uint32_t a) { float f; memcpy(&f, G + a, 4); return f; }
+
 
 static void instant_steering(void) {
     if (instant < 0) { instant = getenv("RT_INSTANT_STEER") && atoi(getenv("RT_INSTANT_STEER")); if (instant) rt_log("game: instant steering"); }
@@ -73,17 +97,21 @@ static void instant_steering(void) {
 /* the game writing fedata/config/config.dat: the bytes it puts there, at file offset pos;
  * returns a copy with the steering words the game had (NULL: write them as they are) */
 uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, uint32_t n) {
-    if (instant <= 0 || pos < 0) return NULL;
+    if ((instant <= 0 && smart <= 0) || pos < 0) return NULL;
     size_t l = strlen(path);
     if (l < 10 || strcasecmp(path + l - 10, "config.dat")) return NULL;
     uint8_t *out = NULL;
     for (int k = 0; k < 8; k++) {
-        if (!steer_held[k]) continue;
-        int64_t at = (int64_t)(STEER_RAMP(k) - CONFIG_BASE) - pos;
-        for (int i = 0; i < 4; i++) {
-            if (at + i < 0 || at + i >= n) continue;
-            if (!out) { out = malloc(n); if (!out) return NULL; memcpy(out, buf, n); }
-            out[at + i] = (uint8_t)((uint32_t)steer_orig[k] >> (8 * i));
+        for (int w = 0; w < 2; w++) {                   /* the steering word, the gearbox word */
+            uint32_t addr = w ? GEAR_WORD(k) : STEER_RAMP(k);
+            if (w ? RD32(addr) != GEAR_ON : !steer_held[k]) continue;
+            uint32_t was = w ? gear_orig[k] : (uint32_t)steer_orig[k];
+            int64_t at = (int64_t)(addr - CONFIG_BASE) - pos;
+            for (int i = 0; i < 4; i++) {
+                if (at + i < 0 || at + i >= n) continue;
+                if (!out) { out = malloc(n); if (!out) return NULL; memcpy(out, buf, n); }
+                out[at + i] = (uint8_t)(was >> (8 * i));
+            }
         }
     }
     return out;
@@ -97,6 +125,111 @@ uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, ui
 #define RACE_WEATHER 0x6fd4ccu
 #define RACE_LAPS 0x6fd4b4u
 #define REPLAY_STATE 0x7cda58u
+
+/* ------------------------------------------------- smarter automatic gearbox (see the top) */
+/* how hard gear g pushes the car at speed v (m/s), as the engine step works it out; -1 past the
+ * gear's redline (with a little room, the engine stops pulling there) */
+static float gear_push(uint32_t car, uint32_t prm, int g, float v, float limit) {
+    float rpm = fabsf(v * rdf(prm + 0x94 + 4u * (uint32_t)g));
+    /* first gear pulls less near its redline than the torque says (the engine's rpm climbs slowest
+     * in first, the table at 0x4a78b6): the best change to second, timed in the Ferrari 355 (0-110
+     * km/h in 6.10 s, the game's automatic 6.53 s), is at 85% of the redline, 70 km/h as players
+     * timed it (the speedrun.com NFS3 gearing sheet) */
+    if (g == 2 && rpm > 0.85f * (float)(int32_t)RD32(prm + 0x1c4)) return -1;
+    if (rpm > limit) return -1;
+    float lo = (float)(int32_t)RD32(prm + 0x1c0);              /* the engine's idle */
+    if (rpm < lo * 1.25f) {                                     /* too slow for this gear: first only */
+        if (g != 2) return -1;
+        rpm = rpm < lo ? lo : rpm;
+    }
+    float x = rpm * rdf(0x53dc9c);                              /* torque curve: 41 points, 256 rpm apart */
+    if (x > 40) x = 40;
+    if (x < 0) x = 0;
+    int i = (int)x; float t0 = rdf(prm + 0x114 + 4u * (uint32_t)i);
+    float t = i < 40 ? t0 + (rdf(prm + 0x118 + 4u * (uint32_t)i) - t0) * (x - (float)i) : t0;
+    float f = t * rdf(car + 0x56c + 4u * (uint32_t)g), cap = g == 2 ? 10.0f : 8.0f;
+    return f > cap ? cap : f;
+}
+
+int game_auto_gearbox(CPU *c) {
+    uint32_t car = c->r[EAX];
+    if (car < 0x400000u || car >= GUEST_SIZE - 0x1000u) return 0;
+    uint32_t slot = RD32(car + 0x1f0);
+    static int glog = -1; static uint8_t was[8];       /* RT_GEARLOG=1: the player's gear changes (testing) */
+    if (glog < 0) glog = getenv("RT_GEARLOG") != NULL;
+    if (glog && slot == 0 && RD8(car + 0x50b) != was[0]) {
+        uint32_t prm = RD32(car + 0x528);
+        char cc[5] = {0}; memcpy(cc, G + car + 0x1e4, 4);
+        rt_log("gear %d -> %d at %.0f km/h, %.0f rpm (%s, %s)", was[0] - 1, RD8(car + 0x50b) - 1, fabsf(rdf(car + 0x5a4)) * 3.6f,
+               prm ? fabsf(rdf(car + 0x5a4) * rdf(prm + 0x94 + 4u * RD8(car + 0x50b))) : 0.0f, RD32(GEAR_WORD(0)) == GEAR_ON ? "smarter" : "game's", cc);
+        was[0] = RD8(car + 0x50b);
+    }
+    if (slot >= 8 || RD32(GEAR_WORD(slot)) != GEAR_ON) return 0;   /* the game's own */
+    uint32_t prm = RD32(car + 0x528);
+    if (prm < 0x400000u || prm >= GUEST_SIZE - 0x1000u) return 0;
+    int g = RD8(car + 0x50b);
+    if (g < 2) return 1;                     /* reverse and neutral: the game's 0x4a97cb */
+    if (RD16(car + 0x510)) return 1;         /* still shifting */
+    int n = (int)RD32(prm + 8), red = (int)RD32(prm + 0x1c4);
+    if (n < 3 || n > 8 || red <= 0) return 0;
+    static uint32_t tabled;                            /* RT_GEARLOG: the best gear at each speed, once per car */
+    if (glog && slot == 0 && tabled != prm) {
+        tabled = prm; char line[400]; int k = 0;
+        for (int kmh = 10; kmh <= 320 && k < 380; kmh += 10) {
+            float vv = kmh / 3.6f, bf = -1; int bg = 0;
+            for (int h = 2; h < n; h++) { float f = gear_push(car, prm, h, vv, (float)red - 60.0f); if (f >= 0 && f >= bf) { bf = f; bg = h; } }
+            if (!bg) break;
+            k += snprintf(line + k, sizeof line - k, " %d:%d", kmh, bg - 1);
+        }
+        rt_log("gears by km/h:%s", line);
+    }
+    /* the top gear, as the game has it: one fewer when the gear below the last reaches the car's
+     * top speed at the redline */
+    int top = n - 1 - ((float)red * rdf(car + 0x544 + 4u * (uint32_t)n) > rdf(prm + 0x1c8) ? 1 : 0);
+    if (g > top) top = g;
+    float v = rdf(car + 0x5a4), limit = (float)red - 60.0f;
+    float now = gear_push(car, prm, g, v, limit), best = now;
+    int at_red = now < 0;
+    int to = g;
+    for (int h = 2; h <= top; h++) {         /* the gear that pushes hardest; the higher one of equals */
+        if (h == g) continue;
+        float f = gear_push(car, prm, h, v, h < g ? (float)red * 0.93f : limit);   /* down: not to a gear at its redline at once */
+        if (f >= 0 && f >= best) { best = f; to = h; }
+    }
+    if (!at_red && best < now * 1.02f) to = g;   /* another gear only when it pushes clearly harder */
+    if (to == g) return 1;
+    /* shift as the game does: the gear before, up or down (0x50c), the shift's ticks, the sound */
+    WR8(car + 0x50c, to < g ? 1 : 0);
+    WR8(car + 0x50a, (uint8_t)g);
+    WR8(car + 0x50b, (uint8_t)to);
+    WR16(car + 0x510, RD16(prm + 0x10));
+    uint32_t split = RD32(SPLIT_SCREEN);
+    if (split < 2 || slot == RD32(0x6fd4f4u)) {
+        uint32_t pan = split == 1 ? (slot ? 0xc000u : 0x3fffu) : 0;
+        uint32_t keep[8]; memcpy(keep, c->r, sizeof keep);
+        c->r[EAX] = 0xffffffffu; c->r[EDX] = 0xd; c->r[EBX] = 0; c->r[ECX] = 0;
+        guest_call(c, 0x416d90u, 2, 0u, pan);
+        memcpy(c->r, keep, sizeof keep);
+    }
+    return 1;
+}
+
+/* each frame: GEAR_ON in the local players' blocks while the setting is on, and nowhere else;
+ * not while a replay plays (its blocks say how it was driven) */
+static void smart_gears(void) {
+    if (smart < 0) { smart = getenv("RT_SMART_GEARS") && atoi(getenv("RT_SMART_GEARS")); if (smart) rt_log("game: smarter automatic gearbox"); }
+    extern int net_local_car(void);
+    int me = net_local_car();
+    if (me == -2) return;
+    uint32_t rs = RD32(REPLAY_STATE);
+    if (rs == 2 || rs == 4) return;
+    for (int k = 0; k < 8; k++) {
+        int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
+        uint32_t w = RD32(GEAR_WORD(k));
+        if (smart && local) { if (w != GEAR_ON) { gear_orig[k] = w; WR32(GEAR_WORD(k), GEAR_ON); } }
+        else if (w == GEAR_ON) WR32(GEAR_WORD(k), gear_orig[k]);
+    }
+}
 /* The cheat codes typed in the menus (0x4524e0; the codes at 0x559454, each letter + 9, the
  * handlers by the table at 0x452470) set bits here: GOFAST 1 (the player's car: torque x1.75 and
  * more, 0x4a7fcf), TDRIVE and GO<nn> 2 (drive another car, its number at 0x6fd500), MONKEY 4,
@@ -121,6 +254,8 @@ static void lap_report(uint32_t car, int lap, uint32_t ticks) {
     char cc[5] = {0}; memcpy(cc, &code, 4);
     for (int i = 0; i < 4; i++) if (cc[i] < 32 || cc[i] > 126) cc[i] = '?';
     if (race_cheats & CHEATS_UNFAIR) flags |= LAP_CHEAT;
+    uint32_t slot = RD32(car + 0x1f0);
+    if (slot < 8 && RD32(GEAR_WORD(slot)) == GEAR_ON && RD32(TRANSMISSION(slot)) == 1) flags |= LAP_GEARS;
     rt_log("game: lap %d/%d %u:%02u.%02u (track %d, flags %#x, car %s)", lap, laps, ticks / 64 / 60, ticks / 64 % 60, ticks % 64 * 100 / 64, track, flags, cc);
     if (flags & LAP_CHEAT) rt_log("game: a lap with cheat codes on (%s): for the cheats & mods boards", cheat_names(race_cheats));
 #ifdef __EMSCRIPTEN__
@@ -246,6 +381,7 @@ static void mode_label(void) {
 void game_frame(void) {
     mode_label();
     instant_steering();
+    smart_gears();
     lap_watch();
     static int locked = -1;
     if (locked < 0) { locked = getenv("RT_LOCKED") && atoi(getenv("RT_LOCKED")); if (!locked) rt_log("game: everything unlocked (bonus cars and Empire City)"); }

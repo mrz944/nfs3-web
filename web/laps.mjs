@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { badName, cleanName, clientIp, foreignOrigin } from './relay.mjs';
 import { foldName, TOKEN } from './players.mjs';
 
-export const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8, instant: 16, mods: 64, cheat: 128 };
+export const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8, instant: 16, gears: 32, mods: 64, cheat: 128 };
 const APART = FLAG.mods | FLAG.cheat;   // laps on the cheats & mods boards
 const boardKey = (r, f) => `${r.track}:${f & FLAG.backward ? 'b' : 'f'}${f & APART ? ':x' : ''}`;
 const TOP = 20;
@@ -149,7 +149,7 @@ export function createLaps(dir, players) {
       let n = cleanName(m?.n);
       // laps: the race's laps. Builds before 2026-11-16 17:50 sent the Single Race menu's setting
       // instead (0 in some modes), so a lap past it is real: a knockout round, say.
-      if (!n || badName(n) || !int(m.track, 0, 63) || !int(m.f, 0, 255) || (m.f & ~(31 | APART)) || !int(m.lap, 1, 8) || !int(m.laps, 0, 99)
+      if (!n || badName(n) || !int(m.track, 0, 63) || !int(m.f, 0, 255) || (m.f & ~(63 | APART)) || !int(m.lap, 1, 8) || !int(m.laps, 0, 99)
           || !int(m.ticks, MIN_TICKS, MAX_TICKS) || typeof m.car !== 'string' || !/^[a-z0-9]{1,4}$/.test(m.car)) { res.writeHead(400).end(); return; }
       const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
       let p = null, taken = null;
