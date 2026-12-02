@@ -126,8 +126,9 @@ void net_deliver(const uint8_t src[6], const uint8_t *p, int len) {
  * from the bundles. So a joining player's car only reacts a round trip later.
  *
  * For casual play we trade strict lockstep for responsiveness:
- * 1. A client writes its newest controls into its own block of each bundle it
- *    gets, so its car reacts at once in its own game.
+ * 1. A client puts its latest sampled controls into its own block of each host
+ *    bundle. It takes the block number from the game's assigned player slot
+ *    when sending its own controls, before the host echoes them.
  * 2. Its game and the host's then drive that car differently, so every player's
  *    game is the authority for its own car and the host's for the AI cars: about
  *    30 times a second each one sends those cars' physics state (position,
@@ -149,16 +150,16 @@ void net_deliver(const uint8_t src[6], const uint8_t *p, int len) {
  * two races at once (two hosts, each with its own players: the game keeps their packets
  * apart): states from another race than ours are ignored, or its cars would be pulled to
  * places on another track. */
+#define LOCAL_PLAYER 0x6fd4f4u
 #define CAR_TABLE 0x5efac8u
 #define CAR_STATE 0x98u
 #define CAR_BYTES 88
 #define SYNC_PORT 0x7ea5
 static int sync_on = -1;
-static int my_slot = -1;                  /* client: my block in the bundles (learned) */
+static int my_slot = -1;                  /* the client's player slot, assigned by the game */
 static int am_host, am_client;           /* seen: clients' controls coming in / bundles coming in */
 static double last_race_pkt;             /* a bundle or controls packet: a race is on */
-static uint8_t my_ctl[4]; static uint8_t sent_ctl[256][4]; static double sent_t[256];
-static int slot_votes[8], votes_n;
+static uint8_t my_ctl[4];
 static double rtt_s = 0.1;               /* host: round trip to the clients (min over recent acks) */
 static double bundle_t[256];
 static struct { int have; double t; float lat; uint8_t st[CAR_BYTES]; } remote[8];
@@ -218,8 +219,16 @@ static void sync_out(const uint8_t *d, int n) {
     if (!sync_enabled() || !is_dat(d, n)) return;
     if (n == 16 && d[10] == 0x06) {          /* my controls (I'm a client) */
         pthread_mutex_lock(&sync_mu);
-        memcpy(my_ctl, d + 12, 4); memcpy(sent_ctl[d[6]], d + 12, 4); sent_t[d[6]] = tnow();
-        am_client = 1; last_race_pkt = tnow();
+        /* Race setup assigns this slot (0x4c6031) before the input thread sends
+         * its first packet (0x4c61ce). The same slot indexes the host's bundle. */
+        uint32_t slot = RD32(LOCAL_PLAYER);
+        if (slot > 0 && slot < 8) {
+            if (my_slot != (int)slot) rt_log("net: my car is %u", slot);
+            my_slot = (int)slot;
+            memcpy(my_ctl, d + 12, sizeof my_ctl);
+            am_client = 1;
+        }
+        last_race_pkt = tnow();
         pthread_mutex_unlock(&sync_mu);
     } else if (n == 43 && d[10] == 0x06) {   /* a bundle (I'm the host) */
         bundle_t[d[6]] = tnow();
@@ -231,24 +240,15 @@ static void sync_in(const uint8_t src[6], uint8_t *d, int n) {
     pthread_mutex_lock(&sync_mu);
     double now = tnow();
     if (n == 16 && d[10] == 0x06) {          /* a client's controls: its ack tells the round trip */
-        am_host = 1; last_race_pkt = now;
-        double t = bundle_t[d[7]];
-        if (t > 0 && now - t < 1.0) { double r = now - t; rtt_s = r < rtt_s ? r : rtt_s + (r - rtt_s) * 0.02; }
+        /* In a two-player peer-to-peer race both players receive these packets. */
+        if (RD32(LOCAL_PLAYER) == 0) {
+            am_host = 1; last_race_pkt = now;
+            double t = bundle_t[d[7]];
+            if (t > 0 && now - t < 1.0) { double r = now - t; rtt_s = r < rtt_s ? r : rtt_s + (r - rtt_s) * 0.02; }
+        }
     } else if (n == 43 && d[10] == 0x06) {   /* a bundle */
         am_client = 1; last_race_pkt = now;
         memcpy(race_host, src, 6); race_host_known = 1;
-        /* learn my block: the one holding what I sent with the acked seq */
-        const uint8_t *sent = sent_ctl[d[7]];
-        if (my_slot < 0 && sent_t[d[7]] > 0 && (sent[0] | sent[1] | sent[2] | sent[3])) {
-            int hit = -1, hits = 0;             /* a client is never block 0 (the host's) */
-            for (int k = 1; k < 8; k++) if (!memcmp(d + 11 + 4 * k, sent, 4)) { hit = k; hits++; }
-            if (hits == 1) slot_votes[hit]++;
-            if (++votes_n >= 8) {
-                int best = 1; for (int k = 2; k < 8; k++) if (slot_votes[k] > slot_votes[best]) best = k;
-                if (slot_votes[best] >= 6) { my_slot = best; rt_log("net: smoother play on, my car is %d", my_slot); }
-                memset(slot_votes, 0, sizeof slot_votes); votes_n = 0;
-            }
-        }
         if (my_slot > 0) {                    /* my newest controls into my block */
             memcpy(d + 11 + 4 * my_slot, my_ctl, 4);
             d[8] = d[9] = 0;
@@ -293,7 +293,7 @@ void net_frame(void) {
     if (now - last_race_pkt > 0.5) {
         if (now - last_race_pkt > 5.0 && (am_host || am_client)) {   /* race over: learn again next time */
             pthread_mutex_lock(&sync_mu);
-            my_slot = -1; am_host = am_client = 0; race_host_known = 0; memset(human_seen, 0, sizeof human_seen); memset(sent_t, 0, sizeof sent_t);
+            my_slot = -1; am_host = am_client = 0; race_host_known = 0; memset(human_seen, 0, sizeof human_seen);
             pthread_mutex_unlock(&sync_mu);
             pace_log();
         }
@@ -301,7 +301,7 @@ void net_frame(void) {
     }
     if (!car_ptr(0)) return;
     int me = am_host ? 0 : my_slot;
-    if (me < 0) return;
+    if (me < 0 || (!am_host && !race_host_known)) return;    /* state sync uses the host's bundle stream */
     {   /* RT_NET_STALL=every_ms:ms (testing): freeze this game now and then, like a slow computer */
         static double every = -1, len, last;
         if (every < 0) { const char *e = getenv("RT_NET_STALL"); every = e ? atof(e) / 1000.0 : 0; len = e && strchr(e, ':') ? atof(strchr(e, ':') + 1) / 1000.0 : 0; }

@@ -1653,7 +1653,7 @@ function setupOnline() {
     }
     if (!net.peers.size) ul.append(el('li', {}, el('span', { className: 'muted', textContent: 'Waiting for friends… send them the invite link.' })));
     const best = net.bestHost();
-    $('best-host').textContent = best ? `Best host: ${best.me ? 'you' : best.name} (slowest link ${best.worst} ms, counting ping and frame rate). The host has no input lag; everyone else has one round trip to the host.` : '';
+    $('best-host').textContent = best ? `Best host: ${best.me ? 'you' : best.name} (slowest link ${best.worst} ms, counting ping and frame rate). In Client-Server mode, a steady connection to the host helps keep the race moving.` : '';
     $('share-link').textContent = roomLink(net.room);
   }
   const redraw = () => { drawRooms(); drawRoom(); };
@@ -1760,7 +1760,7 @@ let gameHere = false;          // the game files are in this browser (refresh() 
 const races = raceTracker();      // each lap's race, for its replay (replay-watch.js)
 function reportLap(track, flags, code, lap, laps, ticks) {
   const car = String.fromCharCode(code & 255, (code >>> 8) & 255, (code >>> 16) & 255, code >>> 24).replace(/\0[^]*$/, '').toLowerCase();
-  const f = (flags & 0x9f) | (modsOn ? 64 : 0);
+  const f = (flags & 0xbf) | (modsOn ? 64 : 0);
   log(`lap ${lap}/${laps}: ${lapTime(ticks)} on ${trackName(track)}${flags & 1 ? ' backward' : ''} in the ${carName(car)}${f & 192 ? ` (${[f & 128 && 'cheat code', f & 64 && 'mods'].filter(Boolean).join(' and ')} on: for the cheats & mods boards)` : ''}`);
   const n = cleanName($('pname')?.value).trim();
   if (!n) return;
@@ -1944,7 +1944,7 @@ const TIPS = [
   'Hold the handbrake through tight corners to slide around them.',
   'In Hot Pursuit, the police set up roadblocks and spike strips ahead. Watch the radar.',
   'Manual transmission is faster once you get the hang of it.',
-  'Online: whoever has the lowest ping should create the game. The host never lags.',
+  'Online: choose the suggested host for the steadiest Client-Server race.',
   'Two racers? Pick Peer-to-Peer in the host dialog so both get the same responsiveness.',
   'Click the picture to capture the mouse. Esc gives it back.',
   'Car Showcase has history, interiors and a slide show for every car.',

@@ -17,7 +17,7 @@
 // out nonsense.
 // Two kinds of boards: the standard ones, and "cheats & mods" (key "track:dir:x") for laps driven
 // with mods on (the page flags them) or with a cheat code on (the runtime flags them), labelled
-// on the board. NFS II SE's flag 32, catch-up, has no setting in NFS3.
+// on the board. Steering and gearbox assists share the standard boards.
 // A replay played in the game isn't a race: builds before 2026-11-18 sent its laps as the
 // watcher's (runtime/game.c now doesn't). A race whose every lap is, to the tick, the same lap of
 // an earlier race (same track, settings and car) is such a replay, and doesn't count (copies).
@@ -48,7 +48,7 @@ export function createLaps(dir, players) {
   const api = { hasReplay: () => false };   // replays.mjs: is there a replay of this race?
   let cache = null, cacheFor = '', json = null;
 
-  const lapKey = (r) => `${r.track}:${r.f & 31}:${r.car}:${r.lap}:${r.ticks}`;
+  const lapKey = (r) => `${r.track}:${r.f & 63}:${r.car}:${r.lap}:${r.ticks}`;
   // the earlier race whose laps a race's laps all are (a replay of it), or null
   function copyOf(id) {
     const own = races.get(id), first = own[0];
