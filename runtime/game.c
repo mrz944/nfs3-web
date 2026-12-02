@@ -17,7 +17,9 @@
  * config) and with 0 there it sets the steering to the controls at once (0x4aa262). That word
  * comes from config.dat (1 for both human slots) and, online, from the other players. It is
  * read nowhere else. So for the local players' slots it is held at 0, and config.dat is written
- * with the values the game had there, so the setting never sticks in the player's config.
+ * with the values the game had there, so the setting never sticks in the player's config. Not
+ * while a replay plays: its player blocks are the race's (restored from the file, 0x4bcb40), so it
+ * steers as it was driven.
  *
  * The graphics options list each mode as "W x H x depth" (format at 0x538d48), the depth from
  * the Voodoo2 driver, which only did 16-bit colour. Here every frame is drawn in 32-bit colour
@@ -58,6 +60,8 @@ static void instant_steering(void) {
     extern int net_local_car(void);
     int me = net_local_car();                   /* -1 offline, -2 online but not known yet */
     if (me == -2) return;
+    uint32_t rs = RD32(0x7cda58u);              /* REPLAY_STATE: a replay plays as it was driven */
+    if (rs == 2 || rs == 4) return;
     for (int k = 0; k < 8; k++) {
         int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
         if (!local) continue;
