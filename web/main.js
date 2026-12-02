@@ -458,6 +458,55 @@ async function keepPadSetup(name) {
     }
   } catch (err) { log('controller: setup not kept:', err.message); }
 }
+// Gas and brake on axes of their own. The game's own setup for a new controller reads both from
+// axis Y (Accelerate = Y up, Brake = Y down), so the page could only send one of them at a time.
+// The page also sends the gas alone on Z and the brake alone on Rz (padState, touchState), so each
+// Start changes player 1's factory Y entries in config.dat to those: the game then takes gas and
+// brake at once, like two keys. A controller the game hasn't saved yet gets the record the game
+// itself writes for one, with Z and Rz, so its first race has them too (a gamepad or the touch
+// controls: every one of those looks the same to the game but for its name; a wheel waits for
+// the game's own record). Found natively (2026-12-02, with the game's Controllers screen): player
+// 1's controls are 4-byte entries from 0x16cc in the screen's order (steer right, steer left,
+// accelerate, brake, then the buttons); an axis entry is 01, the half (ff 80 the upper, 00 7f the
+// lower) and the axis number, the controller in its high nibble. Leaving the Controllers screen
+// doesn't save config.dat; a race start and Exit Game do.
+const PAD_P1 = 0x16c4, PAD_GAS = 0x16d4, PAD_BRAKE = 0x16d8, PAD_REC = 0xe30, PAD_REC_END = 0xeb8;
+const PAD_Y_UP = 0x017f0001, PAD_Y_DOWN = 0x0180ff01, PAD_Z = 0x0280ff01, PAD_RZ = 0x0580ff01;
+function pedalsInConfig(cfg, name, wheel) {      // changes cfg (config.dat's bytes); says what it did
+  const dv = new DataView(cfg.buffer, cfg.byteOffset, cfg.length);
+  let e = PAD_CFG_NAME; while (e < PAD_CFG_NAME + 52 && cfg[e]) e++;
+  const inFile = new TextDecoder('latin1').decode(cfg.subarray(PAD_CFG_NAME, e));
+  if (inFile && (name.startsWith(inFile) || inFile.startsWith(name))) {
+    const gas = dv.getUint32(PAD_GAS, true), brake = dv.getUint32(PAD_BRAKE, true), dev = gas & 0xf0000000;
+    if ((gas & 0x0fffffff) !== PAD_Y_UP || (brake & 0x0fffffff) !== PAD_Y_DOWN || (brake & 0xf0000000) !== dev) return '';
+    dv.setUint32(PAD_GAS, (dev | PAD_Z) >>> 0, true); dv.setUint32(PAD_BRAKE, (dev | PAD_RZ) >>> 0, true);
+    return 'gas and brake moved from axis Y to Z and Rz';
+  }
+  if (wheel || name.length > 51) return '';                       // (the record holds 51 characters)
+  cfg.fill(0, PAD_REC, PAD_REC_END);
+  dv.setUint32(PAD_REC, 1, true); cfg.set(new TextEncoder().encode(name), PAD_CFG_NAME);
+  [0xffffffff, 1, 0xff, 0x4b, 0, 0x65].forEach((v, i) => dv.setUint32(0xe68 + 4 * i, v, true));
+  // player 1 on controller 1: steer X right/left, gas Z, brake Rz, then the game's default buttons
+  // (handbrake A, shift up C, down D, camera B, horn E, look behind = the B key, reset F, spikes G, lights H)
+  [1, 0, 0x0080ff01, 0x007f0001, PAD_Z, PAD_RZ, 0x002, 0x202, 0x302, 0x102, 0x402, 0x42003004, 0x502, 0x602, 0x702]
+    .forEach((v, i) => dv.setUint32(PAD_P1 + 4 * i, v, true));
+  cfg.fill(0, 0x179c, 0x17a8);
+  return `set up for the game${inFile ? ` (it had ${inFile})` : ''}, gas on Z and brake on Rz`;
+}
+async function padPedals(name, wheel) {
+  name = name.replace(/[^\x20-\x7e]/g, '').slice(0, 63);
+  if (!name) return;
+  try {
+    const cfgDir = await (await gameDir()).getDirectoryHandle('fedata').then((d) => d.getDirectoryHandle('config'));
+    const cfg = await fileBytes(cfgDir, 'config.dat');
+    if (!cfg || cfg.length !== 8432) return;
+    const did = pedalsInConfig(cfg, name, wheel);
+    if (!did) return;
+    await writeBytes(cfgDir, 'config.dat', cfg);
+    log(`controller: ${name}: ${did}`);
+    await keepPadSetup(name);                                      // the copy this browser keeps, as it is now
+  } catch (err) { log('controller: gas and brake not set up:', err.message); }
+}
 async function fileBytes(dir, name) { try { return new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer()); } catch { return null; } }
 async function writeBytes(dir, name, bytes) { await writeFile(dir, name, exact(bytes)); }
 
@@ -983,12 +1032,13 @@ function setupTouch(mod, canvas, push, keyIndex) {
 // ------------------------------------------------------------------- controllers
 // Gamepads and wheels reach the game as DirectInput joysticks (runtime/dinput.c): every frame
 // each one's state goes into the runtime, 8 axes in DIJOYSTATE order (X Y Z Rx Ry Rz slider
-// slider, -1..1), 32 buttons and the hat. So the game's default joystick setup (steer on X, gas
-// and brake on Y) drives at once:
-//   standard pads: X = left stick, Y = the triggers (pedalY; else the stick), Z = gas,
-//     Rz = brake (to map them apart), Rx/Ry = right stick; Start pauses, the d-pad also works menus
-//   wheels: X = the wheel; pedals (axes resting at an end) go 0..1 from rest, the first two also
-//     as Y (pedalY) and alone as Z / Rz; the rest pass through.
+// slider, -1..1), 32 buttons and the hat. Steering is on X, the gas alone on Z and the brake
+// alone on Rz, which padPedals makes player 1's setup in config.dat; Y carries both for the
+// game's own setup (gas up, brake down), as pedalY says:
+//   standard pads: X = left stick, Z = gas trigger, Rz = brake trigger, Rx/Ry = right stick;
+//     Start pauses, the d-pad also works menus
+//   wheels: X = the wheel; pedals (axes resting at an end) go 0..1 from rest, the first two as
+//     Z (gas) and Rz (brake); the rest pass through.
 // The game only takes the controllers it found at start, and the browser only shows one after a
 // button press: the start page asks for a press and says what it found.
 const PAD_BYTES = 116;
@@ -1242,6 +1292,7 @@ async function start() {
   // doesn't make (it has no files)
   try { await (await (await gameDir()).getDirectoryHandle('fedata')).getDirectoryHandle('save', { create: true }); } catch {}
   if (padsAtStart) await keepPadSetup(padName(padList()[0]));
+  if (padsAtStart || touchPad.on) await padPedals(padsAtStart ? padName(padList()[0]) : 'Touch controls', padsAtStart && isWheel(padList()[0]));
   await writeGameName($('pname')?.value);
   const startT = performance.now();
   const dev = await deviceInfo();
