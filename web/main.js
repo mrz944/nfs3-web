@@ -120,6 +120,14 @@ import { setupRoom } from './room.js';
 
 const GAME_DIR = 'nfs3';
 const net = new Net();
+// network worker (net-worker.js): the game's packets, direct and relayed, bypass the main thread.
+// Off by default until it has been tried in real races: ?networker=1 turns it on (remembered),
+// ?networker=0 off. Read before anything joins a room: a link made before it stays on the page.
+try {
+  const q = new URLSearchParams(location.search).get('networker');
+  if (q != null) localStorage.setItem('nfs3.networker', q === '1' ? '1' : '0');
+  net.useWorker = localStorage.getItem('nfs3.networker') === '1';
+} catch {}
 const roomFromHash = () => (new URLSearchParams(location.hash.slice(1)).get('room') || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
 const roomLink = (r) => `${location.origin}${location.pathname}#room=${r}`;
 let buildInfo = null;
@@ -2435,13 +2443,6 @@ async function init() {
   }
   // rooms only take players of the same build (different builds desync in a race)
   net.build = `${buildInfo.built || ''}:${(buildInfo.exe_sha256 || '').slice(0, 8)}`;
-  // network worker (net-worker.js): relayed packets bypass the main thread. Off by default until
-  // it has been tried in real races: ?networker=1 turns it on (remembered), ?networker=0 off.
-  try {
-    const q = new URLSearchParams(location.search).get('networker');
-    if (q != null) localStorage.setItem('nfs3.networker', q === '1' ? '1' : '0');
-    net.useWorker = localStorage.getItem('nfs3.networker') === '1';
-  } catch {}
   log('build', buildInfo.built || '?');
   const modsUi = setupMods({ gameRoot: () => gameDir(), log, hasGame }).catch((e) => log('mods:', e.message));
   const refresh = async () => {
