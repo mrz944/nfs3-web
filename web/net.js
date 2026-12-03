@@ -175,12 +175,23 @@ export class Net extends EventTarget {
     if (this.state) this.send({ t: 'state', state: this.state });
     this.emit('log', `reconnected to the online server after ${(away / 1000).toFixed(1)} s`);
     this.emit('status');
+    this.checkLaunch();                          // a launch while we were away
+  }
+  // A launch (lobby.mjs) this page hasn't acted on: once, whether a live phase message brought it
+  // or the room as a resume gave it back. One that is already racing is past joining.
+  checkLaunch() {
+    const l = this.lobby?.launch;
+    if (!l || l.id === this.launchSeen) return;
+    this.launchSeen = l.id;
+    if (this.lobby.phase !== 'launch') return;
+    this.emit(l.seats.includes(this.id) ? 'launch' : 'launch-other', l);
   }
   onMessage(m) {
     if (m.t === 'rooms') { if (typeof m.cc === 'string' && !this.id) this.cc = m.cc; this.rooms = m.rooms; this.emit('rooms', m.rooms); }
     else if (m.t === 'welcome' && m.resumed) this.onResumed(m);
     else if (m.t === 'welcome') {
       this.id = m.id; this.room = m.room; this.info = m.info; this.token = m.token; this.cc = m.cc || '';
+      this.launchSeen = m.lobby?.launch?.id;     // new in the room: a launch going on isn't ours
       this.setLobby(m.lobby);
       for (const p of m.peers) this.addPeer(p.id, p.name, true, p.state, p.cc);   // we are the newcomer: we call them
       this.emit('status');
@@ -197,10 +208,9 @@ export class Net extends EventTarget {
     else if (m.t === 'auto' && this.lobby) { this.lobby.members[m.id] = { ...this.lobby.members[m.id], auto: m.state }; this.emit('lobby'); }
     else if (m.t === 'chat' && this.lobby) { this.lobby.chat.push(m.line); if (this.lobby.chat.length > 50) this.lobby.chat.shift(); this.emit('chat', m.line); }
     else if (m.t === 'phase' && this.lobby) {
-      const was = this.lobby.launch?.id;
       const { t, ...ph } = m; Object.assign(this.lobby, ph, { at: performance.now() });
       this.emit('lobby');
-      if (m.launch && m.launch.id !== was) this.emit(m.launch.seats.includes(this.id) ? 'launch' : 'launch-other', m.launch);
+      this.checkLaunch();
     } else if (m.t === 'kicked') { this.emit('log', 'removed from the room by its owner'); this.lostAt = 0; this.dropRoom(); this.emit('kicked'); this.emit('status'); }
     else if (m.t === 'name') { const p = this.peers.get(m.id); if (p) p.name = m.name; this.emit('status'); }
     else if (m.t === 'state') { const p = this.peers.get(m.id); if (p) { p.state = m.state; this.emit('status'); } }
