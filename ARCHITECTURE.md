@@ -140,7 +140,7 @@ is why clients lagged on 1999-era internet links. Packets are tagged `0xEA` +
   same player there (Your Passphrase on the start page).
   - A name belongs to one player: compared without case or look-alike digits, held for 7 days
     after a change, 3 changes a day.
-  - Lap records (`web/laps.mjs`) and the most active racers are one row per player, under the
+  - Lap records (`web/laps.mjs`) and the most active players are one row per player, under the
     current name. Laps from before player keys count for the player who took that name, else
     stay one row per name.
   - The relay refuses a name another player owns.

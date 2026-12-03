@@ -27,9 +27,9 @@ network stack are replaced by a small runtime written for the web.
 
 - 🏎️ **The real game.** The original code runs, recompiled, not reimplemented.
 - 🎮 **GPU rendering.** The game's Voodoo2 (Glide 3) path goes straight to WebGL 2 at a sharp integer scale.
-- 🌐 **Online play in the browser.** Up to 8 racers per room, direct browser-to-browser
+- 🌐 **Online play in the browser.** Up to 8 players per room, direct browser-to-browser
   connections (WebRTC) through TURN or the server when they can't connect, room browser, passwords and invite links.
-- 🏁 **Lap records with replays.** Every racer's best lap per track, under a name that's theirs
+- 🏁 **Lap records with replays.** Every player's best lap per track, under a name that's theirs
   (a passphrase, no account), with the game's own replay of that race.
 - 📱 **Phones and tablets.** Touch buttons, a thumb stick or tilt steering.
 - 🌍 **Hosted game files.** The server supplies the game files automatically. Each
@@ -66,11 +66,11 @@ from the authors' archives (each saved as `<id>.zip`, ids in `web/mods.json`) wi
 game files). Switching it on copies the files into the game in the browser (`web/mods.js`),
 backing up what they replace; switching it off puts the originals back.
 
-**Lap records, names and replays.** The start page keeps every racer's best lap on each track,
+**Lap records, names and replays.** The start page keeps every player's best lap on each track,
 in both directions, tagged for mirrored, night, weather and instant steering (laps driven with
 mods on don't count). Each browser gets a player key, 8 words that are never shown unless you ask:
 the server stores only a hash of them. The key owns your name, so you can change it and your laps
-go with it, and the same 8 words on another device make you the same racer there
+go with it, and the same 8 words on another device make you the same player there
 (*Your name › Use on another device*). After every race that isn't online, the game's own replay
 of it (`replay.rp3`) goes up with the laps, and **▶ replay** on a best lap puts that replay into
 your game under *Load › Replays*.
@@ -159,7 +159,7 @@ NFS3 Web makes a **room** on the server look like a LAN to the game:
   instantly, and everyone else waits one round trip to the host.
 - Your lobby name is also your name in the game (up to 10 characters), and a room only takes
   players on the same build, since different builds would desync in a race.
-- The start page shows who is online and racing, the most active racers, the daily race, and
+- The start page shows who is online and racing, the most active players, the daily race, and
   a **Notify me** button (Web Push: when someone opens a room, and for the daily race).
 - `?networker=1` (remembered; `?networker=0` turns it off) moves relayed packets into a Web
   Worker with its own socket, so they never wait for the page's main thread. Direct WebRTC
