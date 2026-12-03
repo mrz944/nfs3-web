@@ -4,8 +4,7 @@
 # docs/web-lobby-plan.md, section 8. Each part is started by hand:
 #
 #   tools/staging.sh setup         once: copies of the live game build and mods, the same game
-#                                  files source (R2), links to gen/ and game/ (read only), the
-#                                  TURN key
+#                                  files source (R2), copies of gen/ and game/, the TURN key
 #   tools/staging.sh tunnel-setup  once: the Cloudflare tunnel "nfs3-staging" and the DNS name
 #   tools/staging.sh server        the staging server, open to anyone with the address (Ctrl+C stops it)
 #   tools/staging.sh server --password   the same, closed with a password page
@@ -30,8 +29,13 @@ setup)
   for d in web/dist web/mods; do [ -e "$d" ] || cp -a --reflink=auto "$main/$d" "$d"; done
   # the same game files as nfs3.xyz, from R2 (its CORS rule allows staging.nfs3.xyz: docs/r2.md)
   cp "$main/web/game-source.json" web/game-source.json
-  [ -e gen ] || ln -s "$main/gen" gen
-  [ -e game ] || ln -s "$main/game" game
+  # gen/ (the lifted code) and game/ (the game's files): reflink copies too, so a staging build or
+  # relift (build.sh) and the native tests never write into the live checkout's. Links from an
+  # older setup are replaced by copies of what they point to: only the link goes.
+  for d in gen game; do
+    if [ -L "$d" ]; then t=$(readlink -f "$d"); rm -- "$d"; cp -a --reflink=auto "$t" "$d"
+    elif [ ! -e "$d" ]; then cp -a --reflink=auto "$main/$d" "$d"; fi
+  done
   mkdir -p build/cloudflare
   [ -e build/cloudflare/turn.json ] || { [ -e "$main/build/cloudflare/turn.json" ] && install -m 600 "$main/build/cloudflare/turn.json" build/cloudflare/turn.json; } || true
   echo "staging ready in $here (game files: $(cat web/game-source.json))"
