@@ -396,11 +396,11 @@ export class Net extends EventTarget {
       if (d.dcOpen) { const p = this.peers.get(d.dcOpen); if (p) { p.direct = true; this.postPeers(); this.emit('log', `direct connection to ${p.name}`); this.emit('status'); } }
       else if (d.dcClosed) { const p = this.peers.get(d.dcClosed); if (p) { p.direct = false; this.postPeers(); this.emit('status'); } }
       else if (d.attached) { this.workerRelay = true; this.postPeers(); this.emit('log', 'network worker on: packets bypass the main thread'); }
-      else if (d.closed) { this.workerRelay = false; this.emit('log', 'network worker: relay socket closed, the page relays meanwhile'); }
-      else if (d.error) { this.workerRelay = false; this.emit('log', `network worker: relay socket refused (${d.error}), the page relays`); }
+      else if (d.closed) { this.workerRelay = false; this.postPeers(); this.emit('log', 'network worker: relay socket closed, the page relays meanwhile'); }
+      else if (d.error) { this.workerRelay = false; this.postPeers(); this.emit('log', `network worker: relay socket refused (${d.error}), the page relays`); }
       else if (d.stats) for (const [id, [tx, txRelay, rx, rxRelay, gaps, recovered]] of Object.entries(d.stats)) { const p = this.peers.get(id); if (p) { const c = p.ctr; c.tx += tx; c.txRelay += txRelay; c.rx += rx; c.rxRelay += rxRelay; p.rx.gaps += gaps || 0; p.rx.recovered += recovered || 0; p.rx.hi = (p.rx.hi || 0) + (rx - rxRelay); if (rx) c.last = performance.now(); } }
     };
-    w.onerror = (e) => { this.workerRelay = false; this.emit('log', 'network worker error ' + (e.message || '')); };
+    w.onerror = (e) => { this.workerRelay = false; this.postPeers(); this.emit('log', 'network worker error ' + (e.message || '')); };
     return w;
   }
   // The network worker (net-worker.js) takes the packets for peers without a direct link off
@@ -416,13 +416,32 @@ export class Net extends EventTarget {
     w.postMessage({ init: { buffer: mod.HEAPU8.buffer, out, in: inn, url: wsUrl, token: this.token } });
     this.postPeers();
   }
-  postPeers() { this.worker?.postMessage({ peers: [...this.peers].map(([id, p]) => [id, !p.inWorker && p.dc?.readyState === 'open']) }); }
+  // whether this page sends to p itself: with the worker on, only over a direct link the page
+  // kept (the browser couldn't hand it over), or through the page's relay socket while the
+  // worker's is down; everything else is the worker's
+  pageCarries(p) {
+    if (!this.workerOn) return true;
+    if (!p) return !this.workerRelay;
+    if (p.inWorker) return !(p.direct || this.workerRelay);
+    return p.dc?.readyState === 'open' || !this.workerRelay;
+  }
+  // the links changed: tell the worker which direct links the page has, and the game which peers'
+  // packets the page still needs (runtime/net.c sends it no others)
+  postPeers() {
+    this.worker?.postMessage({ peers: [...this.peers].map(([id, p]) => [id, !p.inWorker && p.dc?.readyState === 'open']) });
+    const mod = this.mod;
+    if (!this.workerOn || !mod?._rt_net_page_peers) return;
+    const ids = [...this.peers].filter(([, p]) => this.pageCarries(p)).map(([id]) => id).join('');
+    const ptr = mod._malloc(ids.length + 1);
+    for (let i = 0; i < ids.length; i++) mod.HEAPU8[ptr + i] = ids.charCodeAt(i);
+    mod.HEAPU8[ptr + ids.length] = 0;
+    mod._rt_net_page_peers(ptr); mod._free(ptr);
+    const n = ids.length / 12;
+    if (n !== this.pageN) { this.pageN = n; this.emit('log', `network worker: the page carries ${n} of ${this.peers.size} link(s)`); }
+  }
   sendTo(id, pkt) {
     const p = this.peers.get(id);
-    // the worker's: its data channel, or the relay through its socket; the page relays only
-    // while the worker's socket is down
-    if (this.workerOn && p?.inWorker && (p.direct || this.workerRelay)) return;
-    if (this.workerOn && !p?.inWorker && p?.dc?.readyState !== 'open' && this.workerRelay) return;
+    if (!this.pageCarries(p)) return;
     if (p) p.ctr.tx++;
     if (p?.dc?.readyState === 'open') { try { p.dc.send(frame(p.tx, pkt)); return; } catch {} }
     if (p) p.ctr.txRelay++;

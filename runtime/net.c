@@ -660,8 +660,11 @@ static void deliver_now(const uint8_t src[6], const uint8_t *p, int len) {
  * direct WebRTC link go through two rings in this memory to a Web Worker that owns its own
  * relay socket, so they never wait for the busy main thread. Each record: u32 len, then
  * [node 6][packet]. Out: game threads -> worker (the worker sleeps on `head`). In: worker ->
- * net_in_main() below (sleeps on `head`). Packets still go to the main thread as well; it sends
- * only to peers with an open direct link, the worker only to the others. */
+ * net_in_main() below (sleeps on `head`). The worker also owns the direct links where the
+ * browser lets the page hand it the data channels. The page names the peers it still sends to
+ * itself (rt_net_page_peers: a direct link it kept, or the relay while the worker's socket is
+ * down), and only packets for those go to the main thread as well, so a race whose links all
+ * sit in the worker never wakes the page for a packet. */
 #define NRING (256u << 10)
 typedef struct { volatile uint32_t head, tail; uint32_t cap, dropped; uint8_t data[NRING]; } NetRing;
 static NetRing ring_out = { 0, 0, NRING, 0 }, ring_in = { 0, 0, NRING, 0 };
@@ -701,8 +704,36 @@ EMSCRIPTEN_KEEPALIVE uint32_t *rt_net_worker(int on) {
     rt_log("net: network worker %s", on ? "on" : "off");
     return addr;
 }
+/* the peers the page sends to itself while the worker is on (page_n < 0: all of them) */
+static uint8_t page_nodes[16][6]; static int page_n = -1;
+static uint32_t page_skipped;               /* packets the main thread no longer saw */
+EMSCRIPTEN_KEEPALIVE void rt_net_page_peers(const char *hexlist) {   /* 12 hex digits each, or NULL: all */
+    pthread_mutex_lock(&out_mu);
+    if (!hexlist) page_n = -1;
+    else {
+        int n = 0;
+        for (const char *s = hexlist; n < 16 && strlen(s) >= 12; s += 12, n++)
+            for (int i = 0; i < 6; i++) { unsigned v = 0; sscanf(s + 2 * i, "%2x", &v); page_nodes[n][i] = (uint8_t)v; }
+        page_n = n;
+    }
+    pthread_mutex_unlock(&out_mu);
+}
+EMSCRIPTEN_KEEPALIVE uint32_t rt_net_page_skipped(void) { return page_skipped; }
+static int page_wants(const uint8_t dst[6]) {          /* under out_mu */
+    if (page_n < 0) return 1;
+    if (!memcmp(dst, BCAST, 6)) return page_n > 0;
+    for (int i = 0; i < page_n; i++) if (!memcmp(page_nodes[i], dst, 6)) return 1;
+    return 0;
+}
 static void transport_send(const uint8_t dst[6], const uint8_t *pkt, int len) {
-    if (use_worker) { pthread_mutex_lock(&out_mu); ring_put(&ring_out, dst, pkt, len); pthread_mutex_unlock(&out_mu); }
+    if (use_worker) {
+        pthread_mutex_lock(&out_mu);
+        ring_put(&ring_out, dst, pkt, len);
+        int page = page_wants(dst);
+        if (!page) page_skipped++;
+        pthread_mutex_unlock(&out_mu);
+        if (!page) return;
+    }
     uint8_t *b = malloc((size_t)len + 6);
     memcpy(b, dst, 6); memcpy(b + 6, pkt, (size_t)len);
     MAIN_THREAD_ASYNC_EM_ASM({ if (Module.netSend) Module.netSend($0, $1); else _free($0); }, b, len + 6);
