@@ -1835,6 +1835,18 @@ function setupOnline() {
     if (gameMod?._rt_auto_stop) gameMod.ccall('rt_auto_stop', null, [], []);
     if (gameStarted) park(true); else parkOnStart = true;
   });
+  // Out of the room while the game waits behind it (removed by the owner, or the place in the room
+  // gone): the game was this room's, with its network address, so it goes too, as on Leave Room.
+  // What happened is said again after the reload.
+  const dropParked = (why, keepHash) => {
+    if (!parked) return;
+    try { sessionStorage.setItem('nfs3.notice', why); } catch {}
+    if (!keepHash) history.replaceState(null, '', location.pathname + location.search + '#online');
+    log('online: out of the room, the waiting game goes too'); backToPage();
+  };
+  net.addEventListener('kicked', () => dropParked('The room\'s owner removed you from the room.'));
+  net.addEventListener('disconnected', () => dropParked('The connection to the room was lost.', true));
+  try { const n = sessionStorage.getItem('nfs3.notice'); if (n) { sessionStorage.removeItem('nfs3.notice'); message(n); } } catch {}
 
   // this browser's Mods setting (no game files yet: off)
   const modsHere = () => (async () => (await moddedPaths(await gameDir())).size > 0)().catch(() => false);
