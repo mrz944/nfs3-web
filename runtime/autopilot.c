@@ -58,6 +58,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <stdio.h>
+#include <pthread.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -292,6 +293,10 @@ static uint32_t to_menu(const char *name) {      /* action code 9 with the menu'
 }
 
 /* the step for the shown menu, from inside its tick; returns an action code for the loop (0: none) */
+static void begin(int r, int n, const char *race);
+void rt_auto_start(int r, int n, const char *race);
+static char again[256];                           /* natively: RT_AUTO_AGAIN=race, raced after the first */
+static int again_as, again_seats, redone;          /* natively: RT_AUTO_AGAIN_AS=host|client, RT_AUTO_AGAIN_SEATS=n for it */
 static uint32_t step(CPU *c, uint32_t menu) {
     const char *m = menu_name(menu);
     double t = now_ms();
@@ -307,6 +312,13 @@ static uint32_t step(CPU *c, uint32_t menu) {
         }
     }
     if (t < next_try) return 0;
+    /* natively (tests): RT_AUTO_REDO=ms: the race called off after that long in the lobby, and the
+     * next one (RT_AUTO_AGAIN, RT_AUTO_AGAIN_AS) started, as the page does for a new launch */
+    if (!strcmp(m, "mainmult") && !raced && again[0] && getenv("RT_AUTO_REDO") && t - menu_since > atof(getenv("RT_AUTO_REDO")) && role > 0 && !redone) {
+        redone = 1; rt_log("auto: (test) the race is off, the next one");
+        rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, again);
+        return 0;
+    }
 
     if (!strcmp(m, "postgame")) {                                    /* after a race: out of the results screen */
         /* It has the lobby's Ready to Race / Start Race, but only the lobby (mainmult's tick,
@@ -417,9 +429,6 @@ static uint32_t step(CPU *c, uint32_t menu) {
     return to_menu(to);
 }
 
-static void begin(int r, int n, const char *race);
-static char again[256];                           /* natively: RT_AUTO_AGAIN=race, raced after the first */
-static int again_as, again_seats;                 /* natively: RT_AUTO_AGAIN_AS=host|client, RT_AUTO_AGAIN_SEATS=n for it */
 /* after the race: the results screen (postgame), the game parked there until the next race */
 static uint32_t after(CPU *c, uint32_t menu) {
     const char *m = menu_name(menu);
@@ -431,7 +440,7 @@ static uint32_t after(CPU *c, uint32_t menu) {
     if (!strcmp(m, "postgame") && getenv("RT_AUTO_LEAVE") && t - menu_since > 3000 && role > 0 && role != 3) { void rt_auto_leave(void); rt_auto_leave(); return 0; }   /* natively (tests) */
     if (!strcmp(m, "postgame") && again[0] && t - menu_since > 3000) {   /* natively: RT_AUTO_AGAIN=race, the next race */
         char race[256]; snprintf(race, sizeof race, "%s", again); again[0] = 0;
-        begin(again_as ? again_as : role, again_seats ? again_seats : seats, race);
+        rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, race);   /* as the page does: queued */
     }
     return 0;
 }
@@ -468,28 +477,64 @@ static void begin(int r, int n, const char *race) {
     rt_log("auto: %s, %d players, race %s", r == 1 ? "host" : "client", seats, race_spec[0] ? race_spec : "(the game's)");
     report(AUTO_MENUS);
 }
-#ifdef __EMSCRIPTEN__
-EMSCRIPTEN_KEEPALIVE
-#endif
-void rt_auto_start(int r, int n, const char *race) { begin(r, n, race); }
-#ifdef __EMSCRIPTEN__
-EMSCRIPTEN_KEEPALIVE
-#endif
-void rt_auto_go(void) { if (role == 1 && !go) { go = 1; rt_log("auto: go"); } }
-#ifdef __EMSCRIPTEN__
-EMSCRIPTEN_KEEPALIVE
-#endif
-void rt_auto_leave(void) {                        /* not in the next race: out of the last one's game */
+static void do_go(void) { if (role == 1 && !go) { go = 1; rt_log("auto: go"); } }
+static void do_leave(void) {                      /* not in the next race: out of the last one's game */
     if (!raced && role > 0) return;
     rt_log("auto: leave the last race's game"); role = 3; raced = 0; step_menu[0] = 0;
+}
+static void do_stop(void) { if (role > 0) rt_log("auto: stopped"); role = -1; report(AUTO_OFF); }
+
+/* The page's calls come on the browser's thread while the game's thread walks the menus: each
+ * becomes a command (the race copied in), and autopilot_frame() carries them out in order on the
+ * game's thread, so the walk's state is only ever touched there. */
+enum { CMD_START = 1, CMD_GO, CMD_LEAVE, CMD_STOP };
+typedef struct { int kind, r, n; char race[256]; } AutoCmd;
+#define NCMD 8
+static AutoCmd cmds[NCMD];
+static unsigned cmd_in, cmd_out;
+static pthread_mutex_t cmd_mu = PTHREAD_MUTEX_INITIALIZER;
+static void cmd_put(int kind, int r, int n, const char *race) {
+    pthread_mutex_lock(&cmd_mu);
+    if (cmd_in - cmd_out < NCMD) {
+        AutoCmd *c = &cmds[cmd_in++ % NCMD];
+        c->kind = kind; c->r = r; c->n = n; snprintf(c->race, sizeof c->race, "%s", race ? race : "");
+    } else rt_log("auto: too many commands, one dropped");
+    pthread_mutex_unlock(&cmd_mu);
+}
+static void cmd_run(void) {
+    for (;;) {
+        AutoCmd c;
+        pthread_mutex_lock(&cmd_mu);
+        int any = cmd_out != cmd_in;
+        if (any) c = cmds[cmd_out++ % NCMD];
+        pthread_mutex_unlock(&cmd_mu);
+        if (!any) return;
+        if (c.kind == CMD_START) begin(c.r, c.n, c.race);
+        else if (c.kind == CMD_GO) do_go();
+        else if (c.kind == CMD_LEAVE) do_leave();
+        else if (c.kind == CMD_STOP) do_stop();
+    }
 }
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
-void rt_auto_stop(void) { if (role > 0) rt_log("auto: stopped"); role = -1; report(AUTO_OFF); }
+void rt_auto_start(int r, int n, const char *race) { cmd_put(CMD_START, r, n, race); }
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void rt_auto_go(void) { cmd_put(CMD_GO, 0, 0, NULL); }
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void rt_auto_leave(void) { cmd_put(CMD_LEAVE, 0, 0, NULL); }
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void rt_auto_stop(void) { cmd_put(CMD_STOP, 0, 0, NULL); }
 
 /* every frame (game_frame, on the game's thread): watch the menus, hook the shown one */
 void autopilot_frame(void) {
+    cmd_run();
     static char last[16] = "?";
     const char *m = auto_menu();
     if (strcmp(m, last)) {
