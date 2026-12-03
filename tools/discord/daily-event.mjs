@@ -16,7 +16,7 @@ const ZONE = 'Europe/Warsaw';
 const NAME = 'Daily race on nfs3.xyz';
 const DESCRIPTION = `Need for Speed III: Hot Pursuit online, in your browser. Every day at the same time: Discord shows it in your own time zone, and so does the start page of nfs3.xyz.
 
-Racers from every country are welcome. Open https://nfs3.xyz a few minutes early, join the room on the start page (or make one and post its invite link in #find-a-race) and race. Voice chat in Race 1 if you like.`;
+Players from every country are welcome. Open https://nfs3.xyz a few minutes early, join the room on the start page (or make one and post its invite link in #find-a-race) and race. Voice chat in Race 1 if you like.`;
 
 const dir = new URL('../../build/discord/', import.meta.url);
 const token = (process.env.DISCORD_TOKEN || (existsSync(new URL('token', dir)) ? readFileSync(new URL('token', dir), 'utf8') : '')).trim();
