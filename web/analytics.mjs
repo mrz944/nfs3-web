@@ -121,7 +121,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}th{text-align:left;colo
       card('page views', views.length), card('game starts', starts.length), card('online game starts', by('online_start').length),
       card('rooms created', by('room_create').length), card('median load to first frame', loadS != null ? loadS.toFixed(1) + ' s' : '–'),
       card('median play time', playM != null ? playM.toFixed(1) + ' min' : '–'), card('median fps', fps != null ? Math.round(fps) : '–'), card('errors', by('error').length),
-      card('racers online now', rooms.reduce((n, r) => n + r.players.length, 0)),
+      card('players online now', rooms.reduce((n, r) => n + r.players.length, 0)),
     ].join('')}</div>
 <h2>Load phases</h2><div class="m">Median seconds since the page opened (download: how long the game download took). Left while loading: ${by('error').filter((r) => r.d.kind === 'left_loading').length}.</div>
 <div class="wrap">${table(['phase', 'median', 'all loads', 'cached loads'], PHASES.map(([k, label]) => {

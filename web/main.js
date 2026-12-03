@@ -1737,8 +1737,8 @@ function setupOnline() {
   // ---- room list
   function drawRooms() {
     const tb = $('rooms').tBodies[0]; tb.textContent = '';
-    const racers = String(Math.min(999, net.rooms.reduce((n, r) => n + r.players.length, 0))).padStart(3, '0');
-    $('online-count').replaceChildren(...[...racers].map((d) => el('i', { textContent: d })));
+    const online = String(Math.min(999, net.rooms.reduce((n, r) => n + r.players.length, 0))).padStart(3, '0');
+    $('online-count').replaceChildren(...[...online].map((d) => el('i', { textContent: d })));
     const rooms = [...net.rooms].sort((a, b) => (a.racing - b.racing) || (b.players.length - a.players.length) || (b.created - a.created));
     $('rooms-empty').hidden = rooms.length > 0; $('rooms').hidden = !rooms.length;
     for (const r of rooms) {
@@ -1963,7 +1963,7 @@ function reportLap(track, flags, code, lap, laps, ticks) {
       if (d?.best) log(`lap records: a new best lap for ${d?.n || n}${d.apart ? ' on the cheats & mods boards' : ''}`);
     }).catch(() => {});
 }
-// Lap Records' two tabs: the boards and the most active racers
+// Lap Records' two tabs: the boards and the most active players
 function setupRecordTabs() {
   const tabs = $('rec-tabs'); if (!tabs) return;
   const pick = (t) => {
@@ -2006,7 +2006,7 @@ function setupLaps() {
         ...(r.rp ? [el('a', { className: 'rpl', href: `__replay/${r.rp}.rp3`, textContent: '▶ replay', title: `The game's replay of ${r.n}'s race: this was lap ${r.lap}${r.laps ? ` of ${r.laps}` : ''}`, onclick: (e) => takeReplay(e, r) })] : []))))
       : [el('li', { className: 'muted', textContent: `No${kind ? ' cheat code or mods' : ''} laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'} yet.${kind ? '' : ' Finish one and it shows here.'}` })]));
     const names = new Set(); for (const b of Object.values(data?.boards || {})) for (const r of b) names.add(r.p || 'n:' + r.n.toLowerCase());
-    $('laps-count').textContent = names.size ? `${names.size} racer${names.size === 1 ? '' : 's'}` : 'no laps yet';
+    $('laps-count').textContent = names.size ? `${names.size} player${names.size === 1 ? '' : 's'}` : 'no laps yet';
     teaser(mine);
   }
   // the Play screen's few records: the player's own best laps once they have some, else the
@@ -2041,7 +2041,7 @@ function setupLaps() {
     if (!gameHere) return;                                          // no game in this browser: the link downloads it
     e.preventDefault();
     const note = $('laps-note');
-    const name = `${r.n.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 10).trim() || 'Racer'} ${(TRACKS[Number(sel.value)] || 'Track').slice(0, 3).toUpperCase()}${dir === 'b' ? ' R' : ''}`;
+    const name = `${r.n.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 10).trim() || 'Player'} ${(TRACKS[Number(sel.value)] || 'Track').slice(0, 3).toUpperCase()}${dir === 'b' ? ' R' : ''}`;
     try {
       const res = await fetch(`__replay/${r.rp}.rp3`);
       if (!res.ok) throw new Error(res.status);
@@ -2074,7 +2074,7 @@ function setupLaps() {
 }
 
 // ---------------------------------------------------------------- activity
-// Start page: who is around (/__live on serve.mjs), the most active racers, the daily race,
+// Start page: who is around (/__live on serve.mjs), the most active players, the daily race,
 // push notifications, and a note when the server has a newer build than this page.
 // A newer build: a page left open on the start page reloads by itself the next time it's out of
 // sight (or at once if it is), so old pages don't keep old behaviour around. Never in a game, in
@@ -2106,7 +2106,7 @@ function setupActivity() {
       : `${d.racing} racing · ${d.lobby} in the lobby · ${d.rooms} open room${d.rooms === 1 ? '' : 's'}`;
     $('live-line').classList.toggle('on', d.racing + d.lobby > 0);
     $('live-names').replaceChildren(...d.names.map((p) => el('span', { className: 'ntag' + (p.racing ? ' racing' : ''), textContent: p.n, title: p.racing ? 'racing' : 'in the lobby' })));
-    // the Play screen: the counters and this week's most active racers
+    // the Play screen: the counters and this week's most active players
     const led = (id, n) => $(id)?.replaceChildren(...String(Math.min(999, n || 0)).padStart(3, '0').split('').map((c) => el('i', { textContent: c })));
     led('now-site', Math.max(d.site || 0, d.racing + d.lobby, 1));            // at least this page led('now-online', d.racing + d.lobby); led('now-rooms', d.rooms);
     const week = (d.top?.['7d'] || []).slice(0, 5);
@@ -2176,7 +2176,7 @@ const TIPS = [
   'In Hot Pursuit, the police set up roadblocks and spike strips ahead. Watch the radar.',
   'Manual transmission is faster once you get the hang of it.',
   'Online: Quick Race puts you in the fullest room that is waiting for players.',
-  'Two racers? Pick Peer-to-Peer in the host dialog so both get the same responsiveness.',
+  'Two players? Pick Peer-to-Peer in the host dialog so both get the same responsiveness.',
   'Click the picture to capture the mouse. Esc gives it back.',
   'Car Showcase has history, interiors and a slide show for every car.',
 ];
