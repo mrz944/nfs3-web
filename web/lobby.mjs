@@ -191,6 +191,7 @@ export function pickHost(room, seats) {
   }
   return best?.id ?? seats[0];
 }
+export const LOBBY = { launchMs: 120e3 };     // a launch without a race this long is off (tools/lobbytest.mjs shortens it)
 let launches = 0;
 function launch(room) {
   const seats = ready(room).map((c) => c.id);
@@ -205,7 +206,7 @@ function launch(room) {
   sendPhase(room);
   // the race never got going: back to waiting
   clearTimeout(room.timer);
-  room.timer = setTimeout(() => { if (room.phase === 'launch') raceOver(room, 'The race didn\'t start.'); }, 120e3);
+  room.timer = setTimeout(() => { if (room.phase === 'launch') raceOver(room, 'The race didn\'t start.'); }, LOBBY.launchMs);
   room.timer.unref?.();
   room.onLaunch?.(room);
 }
