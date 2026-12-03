@@ -263,10 +263,12 @@ export function setupRoom(d) {
     $('cd-text').className = l.phase === 'countdown' && !l.held ? 'live' : '';
     const btn = $('ready-btn');
     const files = d.gameReady();
-    btn.disabled = !files || (seat && (l.phase === 'launch' || l.phase === 'racing'));
-    btn.textContent = !files ? 'Download the game first' : seat && l.phase !== 'waiting' && l.phase !== 'countdown' ? 'Racing…' : me.ready ? 'Ready ✓' : (l.phase === 'racing' ? 'Ready for the next race' : 'Ready');
+    // the room races with its Mods setting (lobby.mjs modsOk): the other one can't be Ready
+    const modsWrong = l.mods != null && !!mods !== l.mods;
+    btn.disabled = !files || modsWrong || (seat && (l.phase === 'launch' || l.phase === 'racing'));
+    btn.textContent = !files ? 'Download the game first' : modsWrong ? `Mods ${l.mods ? 'on' : 'off'} in this room` : seat && l.phase !== 'waiting' && l.phase !== 'countdown' ? 'Racing…' : me.ready ? 'Ready ✓' : (l.phase === 'racing' ? 'Ready for the next race' : 'Ready');
     btn.classList.toggle('on', !!me.ready);
-    btn.title = me.ready ? 'Click to be not ready' : '';
+    btn.title = modsWrong ? `This room races with Mods ${l.mods ? 'on' : 'off'}. Turn them ${l.mods ? 'on' : 'off'} in Options to race here.` : me.ready ? 'Click to be not ready' : '';
     $('owner-ctl').hidden = !net.isOwner || !(l.phase === 'waiting' || l.phase === 'countdown');
     $('go-now').disabled = r < 2;
     $('hold-cd').disabled = l.phase !== 'countdown';
@@ -366,6 +368,8 @@ export function setupRoom(d) {
   // the game files arriving (or going) changes Ready and the car list
   let had = d.gameReady();
   setInterval(() => { const h = d.gameReady(); if (h !== had) { had = h; loadCars(); drawBar(); } }, 2000);
+  // Mods switched in Options: the room hears it (Ready may not stand with it)
+  document.addEventListener('nfs3-mods', () => { loadCars(); drawBar(); });
 
   // ---- the chat over the running game: new lines for 8 s; ` or the button opens the input
   let ov = null;

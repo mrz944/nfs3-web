@@ -1823,12 +1823,14 @@ function setupOnline() {
   net.addEventListener('launch-other', () => { if (parked && gameMod?._rt_auto_leave) { gameMod.ccall('rt_auto_leave', null, [], []); log('auto: not in this race, leaving the last one\'s game'); } });
   net.addEventListener('lobby', autoCheckGo);
 
+  // this browser's Mods setting (no game files yet: off)
+  const modsHere = () => (async () => (await moddedPaths(await gameDir())).size > 0)().catch(() => false);
   async function joinRoom(code, password, label) {
     if (needName()) return;
     if (password == null) { askPassword(code, label); return; }
     message('');
     try {
-      await net.join(code, myName(), password);
+      await net.join(code, myName(), password, await modsHere());
       savePass(code, password);
       track('room_join', { locked: !!password });
       history.replaceState(null, '', '#room=' + code);
@@ -1858,8 +1860,7 @@ function setupOnline() {
     $('quick-go').disabled = true;
     try {
       let race = null; try { race = JSON.parse(localStorage.getItem('nfs3.race') || 'null'); } catch {}
-      const mods = await (async () => (await moddedPaths(await gameDir())).size > 0)().catch(() => false);   // no game files yet: off
-      const w = await net.quick(myName(), race, mods);
+      const w = await net.quick(myName(), race, await modsHere());
       track('room_join', { quick: true });
       history.replaceState(null, '', '#room=' + w.room);
       log(`online: Quick Race put us in ${w.room} "${w.info?.name}" (${w.peers.length} other player${w.peers.length === 1 ? '' : 's'})`);
@@ -1880,7 +1881,7 @@ function setupOnline() {
     message('');
     const pw = $('c-pass').value;
     try {
-      const w = await net.create({ name: $('c-name').value.trim(), password: pw, max: Number($('c-max').value), listed: $('c-listed').checked }, myName());
+      const w = await net.create({ name: $('c-name').value.trim(), password: pw, max: Number($('c-max').value), listed: $('c-listed').checked }, myName(), await modsHere());
       savePass(w.room, pw);
       track('room_create', { max: Number($('c-max').value), locked: !!pw, listed: $('c-listed').checked });
       history.replaceState(null, '', '#room=' + w.room);

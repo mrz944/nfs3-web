@@ -35,7 +35,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as createTcpServer } from 'node:net';
 import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { addChat, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberLeft, memberView, raceChanged, raceResults, recount, roomRace, say, sendPhase, stopTimers } from './lobby.mjs';
+import { addChat, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberLeft, memberView, modsOk, raceChanged, raceResults, recount, roomRace, say, sendPhase, stopTimers } from './lobby.mjs';
 
 const rooms = new Map();         // code -> Room
 const watchers = new Set();      // clients looking at the room browser
@@ -236,6 +236,7 @@ class Client {
     } else if (m.t === 'create' && !this.id) {
       if (rooms.size >= LIMIT.rooms) return this.fail('busy', 'The server is full right now. Try again in a few minutes.');
       const room = newRoom(newCode(), m.room || {}, cleanName(m.name) || 'Player', build(m.build));
+      if (typeof m.mods === 'boolean') room.mods = m.mods;
       this.enter(room, m.name);
       if (room.listed) for (const f of onRoom) try { f(roomInfo(room)); } catch {}
     } else if (m.t === 'quick' && !this.id) {
@@ -245,14 +246,14 @@ class Client {
       const open = (r) => r.listed && !r.pass && (!r.build || !b || r.build === b) && r.members.size < r.max
         && (r.phase === 'waiting' || r.phase === 'countdown') && !(r.kicked.get(this.p || this.label) > now)
         && ![...r.members.values()].some((c) => c.state === 'game')
-        && [...r.members.values()].every((c) => c.mods == null || !!c.mods === mods);
+        && (r.mods != null ? r.mods === mods : [...r.members.values()].every((c) => c.mods == null || !!c.mods === mods));
       const room = [...rooms.values()].filter(open).sort((x, y) => y.members.size - x.members.size || x.created - y.created)[0];
       this.mods = mods;
       if (room) { this.enter(room, m.name); return; }
       if (rooms.size >= LIMIT.rooms) return this.fail('busy', 'The server is full right now. Try again in a few minutes.');
       const name = cleanName(m.name) || 'Player';
       const fresh = newRoom(newCode(), { name: `${name}'s race`, listed: true, max: MAX_ROOM }, name, b);
-      changeRace(fresh.race, m.race);
+      changeRace(fresh.race, m.race); fresh.mods = mods;
       this.enter(fresh, m.name);
       for (const f of onRoom) try { f(roomInfo(fresh)); } catch {}
     } else if (m.t === 'hello' && !this.id) {
@@ -263,6 +264,7 @@ class Client {
         if (m.mustExist) return this.fail('gone', 'This room no longer exists.');
         if (rooms.size >= LIMIT.rooms) return this.fail('busy', 'The server is full right now. Try again in a few minutes.');
         room = newRoom(code, { name: code, listed: false }, '', build(m.build));     // native test builds: RT_ROOM=name
+        if (typeof m.mods === 'boolean') room.mods = m.mods;
       }
       if (room.build && build(m.build) && room.build !== build(m.build))
         return this.fail('version', 'This room runs another version of the game. Reload the page to update, or ask the room to reload.');
@@ -318,6 +320,10 @@ class Client {
     } else if (m.t === 'me' && this.id) {
       const was = !!this.ready, out = changeMe(this, m);
       if (!Object.keys(out).length) return;
+      if (this.ready && !modsOk(this.room, this)) {              // Ready (or still) with the other Mods setting
+        this.ready = false;
+        this.json({ t: 'chat', line: { sys: true, ts: Date.now(), text: `This room races with Mods ${this.room.mods ? 'on' : 'off'}: turn them ${this.room.mods ? 'on' : 'off'} in Options to race here.` } });
+      }
       for (const c of this.room.members.values()) c.json({ t: 'me', id: this.id, ...memberView(this) });
       if (!!this.ready !== was) { say(this.room, `${this.name} is ${this.ready ? 'ready' : 'not ready'}.`); recount(this.room, this.ready); roomsChanged(); }
     } else if (m.t === 'name' && this.id) {

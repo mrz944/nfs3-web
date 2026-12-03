@@ -5,6 +5,7 @@
 // Messages (on top of relay.mjs's):
 //   -> {t:'race', race:{...}}          owner: change the race          <- {t:'race', race}
 //   -> {t:'me', car, trans, color, ready, dl, mods}                     <- {t:'me', id, ...}
+//      (Ready with the other Mods setting than the room's: not ready, a line to that player only)
 //   -> {t:'chat', text}                                                 <- {t:'chat', line}
 //   -> {t:'go'} / {t:'hold'}           owner: start now / stop or resume the countdown
 //   -> {t:'pin', id}                   owner: this player hosts (null: the site picks)
@@ -13,7 +14,8 @@
 //   -> {t:'auto', state}               the game's autopilot (runtime/autopilot.c)  <- {t:'auto', id, state}
 //   -> {t:'results', launch, players}  a player's game: the race's results        <- {t:'results', results}
 //                                                                       <- {t:'phase', phase, left, held, launch}
-//   welcome carries all of it as `lobby` (lobbyState()).
+//   welcome carries all of it as `lobby` (lobbyState()), with the room's Mods setting (mods:
+//   true/false, null: any), which Ready needs.
 
 // The game's online race settings, as its lobby menus offer them (game/fedata/menus/mainmult.mnu,
 // location.mnu, opponent.mnu, level.mnu; their lists in nfs3.exe's table at 0x5563e8, see
@@ -96,6 +98,7 @@ export function lobbyInit(room) {
   Object.assign(room, {
     race: { ...DEFAULT_RACE }, chat: [], phase: 'waiting', ends: 0, started: 0, held: 0,
     pin: null, launch: null, timer: null, kicked: new Map(), ownerId: null,
+    mods: null,              // the room's Mods setting, from its creator (null: any; relay.mjs)
   });
 }
 const others = (room) => [...room.members.values()];
@@ -117,7 +120,7 @@ const phaseMsg = (room) => ({
 export const sendPhase = (room) => toRoom(room, phaseMsg(room));
 export function lobbyState(room) {
   const { t, ...p } = phaseMsg(room);
-  return { ...p, race: room.race, chat: room.chat, spec: SPEC, results: room.results || null, members: Object.fromEntries(others(room).map((c) => [c.id, memberView(c)])) };
+  return { ...p, mods: room.mods, race: room.race, chat: room.chat, spec: SPEC, results: room.results || null, members: Object.fromEntries(others(room).map((c) => [c.id, memberView(c)])) };
 }
 // the browser's line about a room: the race, how many are ready, what's going on
 export const roomRace = (room) => ({
@@ -128,7 +131,9 @@ export const roomRace = (room) => ({
 // The countdown: it runs while 2 or more are ready. 20 s; +5 s for each new Ready (60 s at most
 // from its start); 5 s once everyone in the room is ready. The owner can stop it (hold) or start
 // at once (go: 3 s).
-const ready = (room) => others(room).filter((c) => c.ready && c.state !== 'game');
+// Mods change the cars, so everyone in a race needs the room's setting
+export const modsOk = (room, c) => room.mods == null || !!c.mods === room.mods;
+const ready = (room) => others(room).filter((c) => c.ready && c.state !== 'game' && modsOk(room, c));
 export function recount(room, added = false) {
   if (room.phase === 'launch' || room.phase === 'racing') return;
   const now = Date.now(), r = ready(room);

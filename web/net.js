@@ -220,8 +220,9 @@ export class Net extends EventTarget {
       setTimeout(() => { if (this.waiting?.resolve === resolve) { this.waiting = null; reject(new Error('The online server did not answer.')); } }, 8000);
     }));
   }
-  create(room, name) { return this.request({ t: 'create', room, name, build: this.build }); }
-  join(code, name, password) { return this.request({ t: 'hello', room: code, name, password, mustExist: true, build: this.build }); }
+  // mods: this browser's Mods setting (a room made here races with it)
+  create(room, name, mods) { return this.request({ t: 'create', room, name, mods: !!mods, build: this.build }); }
+  join(code, name, password, mods) { return this.request({ t: 'hello', room: code, name, password, mustExist: true, mods: !!mods, build: this.build }); }
   // Quick Race: the server picks the fullest waiting room we can join, or makes one with this race
   quick(name, race, mods) { return this.request({ t: 'quick', name, race, mods: !!mods, build: this.build }); }
   leave() { this.send({ t: 'leave' }); this.lostAt = 0; this.dropRoom(); this.emit('status'); }

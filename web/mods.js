@@ -259,7 +259,8 @@ export async function setupMods({ gameRoot, log, hasGame }) {
     bar.hidden = true;
     box.disabled = false;
   }
-  const run = () => (settled = settled.then(sync, sync));
+  // the room hears of the new setting (room.js: Mods have to match the room's)
+  const run = () => (settled = settled.then(sync, sync).then(() => document.dispatchEvent(new Event('nfs3-mods'))));
   box.addEventListener('change', () => {
     try { localStorage.setItem('nfs3.mods', JSON.stringify({ ...prefs(), [name]: box.checked })); } catch {}
     run();
