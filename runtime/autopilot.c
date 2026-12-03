@@ -490,7 +490,7 @@ void autopilot_frame(void) {
                    RD32(0x6fd4c0u), RD32(0x6fd4c4u), RD32(0x6fd4c8u), RD32(0x6fd4ccu), RD32(0x6fd504u), RD32(0x6fd4d0u), RD32(0x6fd4f0u), RD32(0x6fd4d4u), RD32(0x6fd4e8u));
             char w[200]; int k = 0;                                  /* the lobby's players: car, gearbox (records at 0x79f5f8, 0x60 each) */
             for (int i = 0; i < (int16_t)RD16(0x7a2276u) && i < 8; i++) k += snprintf(w + k, sizeof w - (size_t)k, "[%d: car %u gearbox %u] ", i, RD8(0x79f604u + 0x60u * (uint32_t)i), RD8(0x79f605u + 0x60u * (uint32_t)i));
-            rt_log("auto: racers %s", w);
+            rt_log("auto: players %s", w);
         }
     }
     if (!role) {                                                     /* natively: RT_AUTO */

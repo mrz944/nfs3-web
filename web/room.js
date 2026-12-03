@@ -298,7 +298,7 @@ export function setupRoom(d) {
     if (!me) who.onclick = () => { if (muted.has(line.n)) muted.delete(line.n); else muted.add(line.n); try { localStorage.setItem('nfs3.muted', JSON.stringify([...muted])); } catch {} drawChat(); };
     return el('div', { className: `cl${me ? ' me' : ''}${mention ? ' mention' : ''}` }, el('time', { textContent: t }), who, ' ', line.text);
   }
-  // the last race's results, as a racer's game reported them (lobby.mjs raceResults; times in 1/64 s)
+  // the last race's results, as a player's game reported them (lobby.mjs raceResults; times in 1/64 s)
   const clock = (t) => `${Math.floor(t / 3840)}:${String(Math.floor(t / 64) % 60).padStart(2, '0')}.${String(Math.floor((t % 64) * 100 / 64)).padStart(2, '0')}`;
   function drawResults() {
     const res = L()?.results, box = $('results');

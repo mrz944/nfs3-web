@@ -227,11 +227,11 @@ onRoomCreated((r) => push.roomOpened(r));
 const daily = dailyAt ? dailyRace(dailyAt, (m) => push.notify(m)) : null;
 if (dailyAt && !daily) { console.error('--daily needs HH:MM'); process.exit(1); }
 
-// start page activity (/__live): who is online now, the most active racers (time spent in
+// start page activity (/__live): who is online now, the most active players (time spent in
 // online games, from relay.mjs play-*.jsonl; per player, under the current name, or per name
 // for time from before player keys), the daily race and the current build
 let topCache = { t: 0, v: null };
-function topRacers() {
+function topPlayers() {
   if (Date.now() - topCache.t < 60e3) return topCache.v;
   const now = Date.now(), win = { '24h': 864e5, '7d': 7 * 864e5, all: Infinity }, sums = { '24h': new Map(), '7d': new Map(), all: new Map() };
   try {
@@ -255,7 +255,7 @@ function live(res) {
   let build = '';
   try { build = JSON.parse(readFileSync(join(root, 'dist', 'build-info.json'), 'utf8')).built || ''; } catch {}
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin' });
-  res.end(JSON.stringify({ ...liveSummary(), top: topRacers(), daily: daily ? { next: daily.next(), time: daily.time } : null, build }));
+  res.end(JSON.stringify({ ...liveSummary(), top: topPlayers(), daily: daily ? { next: daily.next(), time: daily.time } : null, build }));
 }
 
 // ICE servers for the page's WebRTC links (/__ice). A third of the direct links never come up

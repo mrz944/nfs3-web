@@ -3,7 +3,7 @@
 //   node tools/players.mjs who <name|id>             names, sessions (with their log files), laps, online play
 //   node tools/players.mjs list                      how many players, the newest ones
 //   node tools/players.mjs give <old name> <name|id> the laps from before player keys under <old name> go to
-//                                                    that player (a racer's earlier name, asked for in Discord)
+//                                                    that player (a player's earlier name, asked for in Discord)
 //   node tools/players.mjs rename <name|id> <new>    no limits, even a name another player holds
 //   node tools/players.mjs forget <name|id>          delete the player (its laps leave the boards)
 //   node tools/players.mjs merge <from> <into>       <from> (name|id) joins <into>: its laps, replays and key are
@@ -61,7 +61,7 @@ if (cmd === 'who' && a) {
   if (r.error) { console.error(`Not renamed: ${r.error}`); process.exit(1); }
   console.log(`${was} (${pl.p}) is ${r.n} now.`);
 } else if (cmd === 'merge' && a && b) {
-  // a racer who lost a browser's data (and its passphrase) and raced on as a new player
+  // a player who lost a browser's data (and its passphrase) and raced on as a new player
   const from = find(a), into = find(b), name = from.n;
   if (from === into) { console.error(`${a} and ${b} are the same player.`); process.exit(1); }
   players.write({ ev: 'merge', p: into.p, from: from.p });

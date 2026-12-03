@@ -11,7 +11,7 @@
 //   -> {t:'kick', id}                  owner: out of the room for 10 minutes  <- {t:'kicked'} to them
 //   -> {t:'name', name}                a new name (relay.mjs)            <- {t:'name', id, name}
 //   -> {t:'auto', state}               the game's autopilot (runtime/autopilot.c)  <- {t:'auto', id, state}
-//   -> {t:'results', launch, players}  a racer's game: the race's results        <- {t:'results', results}
+//   -> {t:'results', launch, players}  a player's game: the race's results        <- {t:'results', results}
 //                                                                       <- {t:'phase', phase, left, held, launch}
 //   welcome carries all of it as `lobby` (lobbyState()).
 
@@ -217,8 +217,8 @@ function raceOver(room, text) {
   sendPhase(room);
   recount(room);
 }
-// The race's results, from a racer's game (runtime/autopilot.c, Module.onRaceResults): every game
-// in the race has the same cars, so any racer's report will do. The room keeps the last race's,
+// The race's results, from a player's game (runtime/autopilot.c, Module.onRaceResults): every game
+// in the race has the same cars, so any player's report will do. The room keeps the last race's,
 // the report with the most players finished (a game that got to its results screen before the
 // others had finished says less). Names are the ones in the game.
 const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : lo);
