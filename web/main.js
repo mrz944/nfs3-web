@@ -2108,7 +2108,8 @@ function setupActivity() {
     $('live-names').replaceChildren(...d.names.map((p) => el('span', { className: 'ntag' + (p.racing ? ' racing' : ''), textContent: p.n, title: p.racing ? 'racing' : 'in the lobby' })));
     // the Play screen: the counters and this week's most active players
     const led = (id, n) => $(id)?.replaceChildren(...String(Math.min(999, n || 0)).padStart(3, '0').split('').map((c) => el('i', { textContent: c })));
-    led('now-site', Math.max(d.site || 0, d.racing + d.lobby, 1));            // at least this page led('now-online', d.racing + d.lobby); led('now-rooms', d.rooms);
+    led('now-site', Math.max(d.site || 0, d.racing + d.lobby, 1));            // at least this page
+    led('now-online', d.racing + d.lobby); led('now-rooms', d.rooms);
     const week = (d.top?.['7d'] || []).slice(0, 5);
     $('home-top-list')?.replaceChildren(...(week.length ? week.map((r, i) => el('li', {}, el('span', { className: 'r', textContent: i + 1 }), el('span', { className: 'n', textContent: r.n }),
       el('span', { className: 'f', textContent: r.min >= 60 ? `${Math.floor(r.min / 60)} h ${r.min % 60} min` : `${r.min} min` })))
