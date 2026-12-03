@@ -150,6 +150,7 @@ static void report(int s) {
  * 0x6fd488, bestline 0x6fd47c, navigator 0x6fd480 (off, on), laps 0x6fd4b0 (2, 4, 8). */
 static char race_spec[256];
 static char game_name[24];                        /* "game=": the name the host's game gets, the one a client joins */
+static char hosted_name[24];                      /* the name of the game this game last created */
 static void spec_game(void) {
     game_name[0] = 0;
     const char *g = strstr(race_spec, "game=");
@@ -328,6 +329,7 @@ static uint32_t step(CPU *c, uint32_t menu) {
         /* the game's name: the race's own (game=), so a client never takes another game for it */
         uint32_t name = game_name[0] ? scratch_str(game_name) : PLAYER_NAME;
         uint32_t ok = gcall(c, 0x49e5f0u, name, 1, 0, 0);
+        if (ok) snprintf(hosted_name, sizeof hosted_name, "%s", game_name);
         rt_log("auto: host: create game \"%s\" (%s) -> %u", (char *)(G + name), seats > 2 ? "client-server" : "peer-to-peer", ok);
         next_try = t + 3000;
         return ok ? to_menu("mainmult") : 0;                         /* to the game's lobby */
@@ -363,12 +365,15 @@ static uint32_t step(CPU *c, uint32_t menu) {
         return ok ? to_menu("mainmult") : 0;
     }
     /* a lobby this game hosts, from the race before, that is the wrong one now: another player
-     * hosts, or more players than its Peer-to-Peer game takes: leave it, then create or join */
-    if (lobby && RD16(0x7a22dau) && (role >= 2 || (seats > 2 && !RD32(0x7a22e4u)))) {
+     * hosts, more players than its Peer-to-Peer game takes, or it hosts again but the race has
+     * another game name (each launch has its own, and clients join only that): leave it, then
+     * create or join */
+    int renamed = role == 1 && game_name[0] && strcmp(hosted_name, game_name);
+    if (lobby && RD16(0x7a22dau) && (role >= 2 || (seats > 2 && !RD32(0x7a22e4u)) || renamed)) {
         if (tries++ >= 3) { rt_log("auto: couldn't leave the old game"); report(AUTO_FAILED); role = -1; return 0; }
         next_try = t + 2000;
         /* what the lobby's Back does once its "leave?" box says Ok (0x4400d0, 0x43fcb0): code 4, back to the IPX screen */
-        rt_log("auto: leave my old game (%s)", role == 3 ? "not in the next race" : role == 2 ? "another player hosts" : "more players");
+        rt_log("auto: leave my old game (%s)", role == 3 ? "not in the next race" : role == 2 ? "another player hosts" : renamed ? "the next race's game has its own name" : "more players");
         return 4;
     }
     if (lobby && role == 2) {                       /* client: ready */
