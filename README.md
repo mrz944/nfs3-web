@@ -215,8 +215,9 @@ Keyboard controls are the original ones. Click the picture to capture the mouse,
 > machine: `node tools/pack-game.mjs game` makes a resumable gzip pack (347 MB), and
 > `web/game-source.json` points the page at it. See [R2 hosting](docs/r2.md).
 >
-> Public hosting uses Cloudflare Tunnel: `https://nfs3.xyz` forwards to `http://127.0.0.1:8080`.
-> See [Cloudflare setup](docs/cloudflare.md). Both the game server and `cloudflared` must stay running.
+> Public hosting uses Cloudflare Tunnel: `https://nfs3.xyz` forwards to the local server.
+> See [Cloudflare setup](docs/cloudflare.md). The game server and `cloudflared` run as systemd
+> user services, with the NFS2 and NFS4 sites and the staging sites ([deploy/systemd](deploy/systemd/README.md)).
 > The local server binds only to loopback; no inbound router ports are needed.
 
 `serve.mjs` options:

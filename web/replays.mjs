@@ -24,6 +24,12 @@ export const REPLAY_SIZE = 0x296f8, CONFIG_SIZE = 0x20f0;
 // which builds before 2026-11-16 17:50 sent with their laps
 const AT = { track: 0x196c, backward: 0x1980, mirrored: 0x1984, night: 0x1988, weather: 0x198c, laps: 0x1974, menuLaps: 0x1990 };
 const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8 };
+// the cheat codes typed in the menus (0x6fd4fc in the config, runtime/game.c): GOFAST 1, TDRIVE and
+// GO<nn> 2, MONKEY 4, RUSHHOUR 8, BULLHORN 0x10, MADLAND 0x20. A race with any of them on but
+// RUSHHOUR (more traffic) and BULLHORN (a sound) counts on the cheats & mods boards (laps.mjs).
+export const CHEAT_AT = 0x19bc, CHEATS_UNFAIR = 0x27;
+const CHEAT_NAMES = ['GOFAST', 'TDRIVE', 'MONKEY', 'RUSHHOUR', 'BULLHORN', 'MADLAND'];
+export const cheatNames = (c) => CHEAT_NAMES.filter((_, i) => c & (1 << i)).join(' ');
 const PER_HOUR = 30;
 const ID = /^[a-z0-9]{8,16}$/;
 
@@ -33,7 +39,7 @@ export function replayInfo(buf) {
   const u = (k) => buf.readUInt32LE(AT[k]);
   let f = 0;
   for (const k of Object.keys(FLAG)) if (u(k)) f |= FLAG[k];
-  return { track: u('track'), flags: f, laps: u('laps'), menuLaps: u('menuLaps') };
+  return { track: u('track'), flags: f, laps: u('laps'), menuLaps: u('menuLaps'), cheats: buf[CHEAT_AT] };
 }
 
 export function createReplays(dir, { players, laps }) {
@@ -71,6 +77,13 @@ export function createReplays(dir, { players, laps }) {
       if (!own.length || own.some((r) => laps.owner(r) !== pl.p)) { send(res, 404, { error: 'no such race' }); return; }
       const r = own[0];
       if (!fits(r)) { send(res, 409, { error: 'another race', info }); return; }
+      // driven with a cheat code on: the race's laps go to the cheats & mods boards, and the replay
+      // isn't kept (the game would play it back without the cheat, so it wouldn't be that race)
+      if (info.cheats & CHEATS_UNFAIR) {
+        const why = 'cheat codes on: ' + cheatNames(info.cheats);
+        if (laps.cheated(race, why)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, ${why}: its laps go to the cheats & mods boards`);
+        send(res, 409, { error: 'cheat', why }); return;
+      }
       if (have.has(race)) { send(res, 200, { ok: true, had: true }); return; }
       try {
         writeFileSync(file(race) + '.tmp', gzipSync(buf, { level: 9 }));

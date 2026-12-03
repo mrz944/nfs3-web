@@ -71,6 +71,21 @@ function logNet(o) {
   if (!playLog) return;
   try { appendFileSync(join(playLog, `net-${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify({ t: Date.now(), ...o }) + '\n'); } catch {}
 }
+// what the server turned away: WebSockets the relay refused (by reason) and addresses that weren't
+// there (serve.mjs). Counted, and written every 10 minutes as one line to http-*.jsonl next to the
+// play log, so the tunnel's 503s and 404s can be explained (summed up in /__stats).
+export const refusals = new Map(), misses = new Map();
+export function countTurnedAway(m, key) {
+  if (!m.has(key) && m.size >= 300) key = '(others)';
+  m.set(key, (m.get(key) || 0) + 1);
+}
+export function flushTurnedAway() {
+  if (!playLog || (!refusals.size && !misses.size)) return;
+  const obj = (m) => Object.fromEntries([...m].sort((a, b) => b[1] - a[1]));
+  try { appendFileSync(join(playLog, `http-${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify({ t: Date.now(), refused: obj(refusals), missing: obj(misses) }) + '\n'); } catch {}
+  refusals.clear(); misses.clear();
+}
+setInterval(flushTurnedAway, 600e3).unref();
 const onRoom = new Set();          // listeners for new listed rooms (push notifications)
 export const onRoomCreated = (f) => onRoom.add(f);
 const tokens = new Map();          // token -> Client, for the network worker's socket
@@ -425,7 +440,10 @@ export function handleUpgrade(req, socket) {
   const key = req.headers['sec-websocket-key'];
   if (!key || (req.headers.upgrade || '').toLowerCase() !== 'websocket') { socket.destroy(); return; }
   const ip = clientIp(req);
-  if (foreignOrigin(req) || clientCount >= LIMIT.clients || (perIp.get(ip) || 0) >= LIMIT.perIp) {
+  const refused = foreignOrigin(req) ? `from another site: ${clean(req.headers.origin, 80)}` : clientCount >= LIMIT.clients ? 'server full'
+    : (perIp.get(ip) || 0) >= LIMIT.perIp ? `${LIMIT.perIp} connections from one address already` : '';
+  if (refused) {
+    countTurnedAway(refusals, refused);
     socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return;
   }
   clientCount++; perIp.set(ip, (perIp.get(ip) || 0) + 1);

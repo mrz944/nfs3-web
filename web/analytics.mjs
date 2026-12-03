@@ -67,6 +67,20 @@ export function createAnalytics(dir, { player = () => null } = {}) {
     return out;
   }
 
+  // what the server turned away (relay.mjs flushTurnedAway): summed per reason and per path
+  function turnedAway(days) {
+    const since = Date.now() - days * 864e5, refused = new Map(), missing = new Map();
+    const add = (m, o) => { for (const [k, n] of Object.entries(o || {})) m.set(k, (m.get(k) || 0) + n); };
+    for (const f of readdirSync(dir).filter((f) => f.startsWith('http-')).sort().slice(-2)) {
+      for (const line of readFileSync(join(dir, f), 'utf8').split('\n')) {
+        if (!line) continue;
+        try { const r = JSON.parse(line); if (r.t >= since) { add(refused, r.refused); add(missing, r.missing); } } catch {}
+      }
+    }
+    const top = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 15);
+    return { refused: top(refused), missing: top(missing) };
+  }
+
   // extra(events, url): more sections (the Players section, player-stats.mjs)
   function handleStats(req, res, live, extra) {
     const ev = load(30);
@@ -91,6 +105,8 @@ export function createAnalytics(dir, { player = () => null } = {}) {
     const card = (label, value) => `<div class="c"><div class="v">${esc(value)}</div><div class="l">${esc(label)}</div></div>`;
     const table = (head, rows) => `<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
     const rooms = live();
+    let away = { refused: [], missing: [] };
+    try { away = turnedAway(30); } catch {}
     let more = '';
     try { more = extra ? extra(ev, new URL(req.url, 'http://x')) : ''; } catch (e) { more = `<h2>Players</h2><p class="m">failed: ${esc(e.message)}</p>`; }
     const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NFS3 Stats</title>
@@ -117,6 +133,9 @@ table{border-collapse:collapse;width:100%;font-size:12px}th{text-align:left;colo
 <div><h2>Screens</h2>${table(['viewport', 'views'], count(views, (r) => `${r.d.w}×${r.d.h}`).slice(0, 12))}</div></div>
 ${more}
 <h2>Live rooms</h2><div class="wrap">${rooms.length ? table(['room', 'players', 'racing', 'password'], rooms.map((r) => [r.name, r.players.map((p) => p.name).join(', '), r.racing ? 'yes' : '', r.locked ? 'yes' : ''])) : '<p class="m">No rooms right now.</p>'}</div>
+<h2>Turned away</h2><div class="m">WebSockets the relay refused (the tunnel's 503s) and addresses that weren't there (its 404s), since this was first counted (2026-11-27).</div>
+<div class="cols"><div>${away.refused.length ? table(['refused because', 'times'], away.refused) : '<p class="m">None.</p>'}</div>
+<div>${away.missing.length ? table(['not found', 'times'], away.missing) : '<p class="m">None.</p>'}</div></div>
 <h2>Recent errors</h2><div class="wrap">${table(['when', 'kind', 'detail', 'client log'], by('error').slice(-25).reverse().map((r) => [new Date(r.t).toISOString().replace('T', ' ').slice(0, 19), r.d.kind || '', r.d.msg || '', `build/clientlogs/${r.s}.log`]))}</div>
 </main>`;
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' });

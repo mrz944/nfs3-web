@@ -41,17 +41,24 @@ static pthread_mutex_t fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t fq_cv = PTHREAD_COND_INITIALIZER;
 static GFrame *pending;                 /* newest complete frame not yet taken by the renderer */
 static uint32_t frame_seq;
-/* the game's frames stop for 5 s: log what every thread is doing (then every 10 s while it lasts) */
+/* the game's frames stop for 5 s: log what every thread is doing (then every 10 s while it lasts),
+ * and the race loop's clock then and a second later (game.c), to see which part still moves.
+ * Every 100 ms it also unsticks the race's input ring (game_input_check, game.c). */
 static void *stall_watch(void *unused) {
     (void)unused;
-    uint32_t seen = 0; int quiet = 0, next = 5, secs = 0;
+    extern void game_stall_state(void), game_input_check(void);
+    uint32_t seen = 0; int quiet = 0, next = 5, secs = 0, tenth = 0;
     const char *at = getenv("RT_WATCH_AT");                  /* debugging: also dump at this second */
     for (;;) {
-        nanosleep(&(struct timespec){ 1, 0 }, NULL);
+        nanosleep(&(struct timespec){ 0, 100000000 }, NULL);
+        game_input_check();                                  /* every 100 ms: a stuck input ring (game.c) */
+        if (++tenth < 10) continue;
+        tenth = 0;
         if (at && ++secs == atoi(at)) rt_watch_dump("requested");
         uint32_t f = __atomic_load_n(&frame_seq, __ATOMIC_RELAXED);
         if (f != seen) { seen = f; quiet = 0; next = 5; continue; }
-        if (++quiet == next) { char why[48]; snprintf(why, sizeof why, "no frame for %d s after frame %u", quiet, f); rt_watch_dump(why); next += 10; }
+        if (++quiet == next) { char why[48]; snprintf(why, sizeof why, "no frame for %d s after frame %u", quiet, f); rt_watch_dump(why); game_stall_state(); next += 10; }
+        else if (quiet == next - 9) game_stall_state();
     }
     return NULL;
 }

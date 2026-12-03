@@ -34,14 +34,39 @@ COND = {
     "jp": "(pf)", "jnp": "(!pf)", "js": "(sf)", "jns": "(!sf)",
 }
 
+# Memory fences put in before an instruction, per module. Guest memory is plain wasm memory, and
+# an x86 CPU keeps one thread's stores in order where an ARM CPU may not; the guest code counts on
+# x86's order in a few places, which then need a fence (GUEST_FENCE in runtime/lifted.h).
+FENCE_BEFORE = {
+    "nfs3": {
+        # The input thread marks an input ring slot full (0x4c65bc), then counts it written and
+        # the race loop's frames up (0x4c65ed on). Seen in the wrong order, the race loop took the
+        # input and cleared the mark before the mark landed: the slot stayed full and every later
+        # input was dropped (Android phones; runtime/game.c game_input_check).
+        0x4C65EA: "the input slot's full mark before its counts",
+    },
+}
+
+# Functions the runtime may take over, per module: at the function's start the lifted code asks
+# the named runtime function (int name(CPU *c), with the registers as the call left them), and when
+# it says 1 the function returns at once, as its ret would (the runtime did its work, and kept
+# every register but eax).
+HOOK_ENTRY = {
+    "nfs3": {
+        0x4A90A0: "game_auto_gearbox",   # the automatic gearbox (runtime/game.c)
+    },
+}
+
 
 class Unsupported(Exception):
     pass
 
 
 class Emitter:
-    def __init__(self, prog):
+    def __init__(self, prog, modname="nfs3"):
         self.prog = prog
+        self.fences = FENCE_BEFORE.get(modname, {})
+        self.hooks = HOOK_ENTRY.get(modname, {})
         self.img = prog.img
         self.unsupported = collections.Counter()
         self.func_set = set(prog.funcs)
@@ -577,8 +602,10 @@ class Emitter:
                "    uint32_t cf = c->cf, zf = c->zf, sf = c->sf, of = c->of, pf = c->pf;",
                "    (void)cf; (void)zf; (void)sf; (void)of; (void)pf;",
                f"    TRACE_ENTER(0x{f.start:X}u);",
-               "    LOAD_REGS();",
-               f"    goto L_{f.start:08X};"]
+               "    LOAD_REGS();"]
+        if f.start in self.hooks:          # the runtime may do this function's work (HOOK_ENTRY)
+            out.append(f"    if ({self.hooks[f.start]}(c)) {{ c->r[ESP] += 4; TRACE_LEAVE(0x{f.start:X}u); return; }}")
+        out.append(f"    goto L_{f.start:08X};")
         for b in sorted(f.blocks):
             ins_list = f.blocks[b]
             out.append(f"L_{b:08X}:;")
@@ -588,6 +615,8 @@ class Emitter:
                 except Unsupported as e:
                     self.unsupported[ins.mnem] += 1
                     code = [f"x86_trap(c, 0x{ins.addr:X}u, \"unsupported: {ins.text}\"); return; /* {e} */"]
+                if ins.addr in self.fences:
+                    out.append(f"    GUEST_FENCE();   /* {self.fences[ins.addr]} */")
                 out.append(f"    /* {ins.addr:08X} {ins.text} */")
                 out.extend("    " + line for line in code)
             last = ins_list[-1] if ins_list else None
@@ -640,10 +669,11 @@ def main(exe, outdir, seeds=(), modname="nfs3", base=None):
     img = Image(exe, base)
     prog = Program(img)
     prog.run(seeds)
-    em = Emitter(prog)
+    em = Emitter(prog, modname)
     os.makedirs(outdir, exist_ok=True)
     funcs = sorted(prog.funcs.values(), key=lambda f: f.start)
     hdr = ["#pragma once", '#include "cpu.h"', '#include "lifted.h"'] + [f"void f_{f.start:08X}(CPU *c);" for f in funcs]
+    hdr += [f"int {name}(CPU *c);" for name in sorted(set(em.hooks.values()))]
     with open(os.path.join(outdir, "funcs.h"), "w") as fp:
         fp.write("\n".join(hdr) + "\n")
     CHUNK = 150

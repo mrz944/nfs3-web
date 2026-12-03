@@ -2,6 +2,39 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-02", "items": [
+      ["new", "Game Settings → Smarter automatic gearbox (off by default): with Automatic transmission, it takes the gear that pulls hardest at your speed. It shifts up later, skips a gear that pulls less than the one above, and shifts down as soon as a lower gear pulls harder. A Ferrari 355 gets to 110 km/h in 6.1 s instead of 6.5 s. Laps with it are tagged AT."],
+      ["new", "Game Settings → Speedrun tuning (off by default): every car tuned as NFS3 speedrunners do (engine, steering, suspension, aerodynamics and tyres +100%, brake balance and gear ratios -100%), with their exceptions for some tracks, rain and GOFAST. Your own Car Tuning stays saved. Both settings come from Ewil's NFS3 guides on speedrun.com."],
+      ["fixed", "Replays: with Instant steering on, a replay driven without it, like one from the lap records, could drive off course. Fixed."],
+      ["fixed", "Controllers: the gas and the brake work at the same time, and steering no longer takes away gas. The game read both from one axis of the controller, so pressing both did nothing and the stick's up and down mixed in. Start Game now gives them an axis each in the game's controller setup (Options → Controllers shows Axis Z for both): the gas trigger or pedal on one, the brake on the other, also for the phone's touch controls. A setup of your own stays as it is."]
+    ] },
+    { "date": "2026-12-01", "items": [
+      ["improved", "Android phones: the short stops in races that the fix of 30 November left are gone too. The phone took in the game's controls out of order, and it no longer does."],
+      ["improved", "Controllers: with Gamepads and wheels on, Start Game asks for a press on your controller or wheel first, so the game always gets it. Before, it only waited if this browser had seen one before, and for 20 seconds at most. Start without it, Enter or Esc skips."]
+    ] },
+    { "date": "2026-11-30", "items": [
+      ["fixed", "Android phones: races could freeze for good, with the picture and the controls stuck while the pause menu still worked. The race now carries on after a short stop."],
+      ["new", "Lap Records: laps driven with a cheat code (GOFAST, TDRIVE, MONKEY or MADLAND) or with mods on count again, on boards of their own under Cheats & mods, tagged CHT and MOD. The cheat laps taken off the boards on 28 November are back there."],
+      ["improved", "Online rooms have their own Start Game button, under the invite link, so you don't have to scroll back up to the menu."]
+    ] },
+    { "date": "2026-11-28", "items": [
+      ["fixed", "Lap Records: laps driven with the GOFAST cheat code (or TDRIVE, MONKEY or MADLAND) no longer count, and the ones on the boards are gone: the races whose replay shows the cheat, and the other races of the players who used it, which have no replay left to check them by. RUSHHOUR and BULLHORN still count."]
+    ] },
+    { "date": "2026-11-27", "items": [
+      ["improved", "The game download shows the time left. In another tab, the tab's title shows how far it got, then that the game is ready to start."],
+      ["improved", "A disk that fills up during the download is now said as such, with how much space to free, instead of \"Quota exceeded\". Reload afterwards and it carries on where it stopped."],
+      ["improved", "Firefox: when it won't keep the game files, the page names every setting that causes it (a private window, \"Never remember history\", cookies blocked for the site), not only private windows."],
+      ["improved", "Safari: when it refuses to keep the game files for a moment, the page asks again before giving up."]
+    ] },
+    { "date": "2026-11-26", "items": [
+      ["fixed", "Lap Records: laps driven under a name another player already has were lost without a word. They count now, under your own name or a new PlayerNNNN, and the page says the name is taken."],
+      ["improved", "Your name: a reminder to keep your passphrase until you've copied, downloaded or saved it. It turns red when the browser hasn't promised to keep the site's data, since then the passphrase is the only way back to your name and lap records."],
+      ["fixed", "Online: when the host paused a race for more than a few seconds, the race never carried on and the other players were sent back to the menus. A pause ends now, and Restart Race in the pause menu starts the race again for everyone. Everyone in the room needs to reload for it."]
+    ] },
+    { "date": "2026-11-20", "items": [
+      ["fixed", "Controllers: the button setup went back to the defaults whenever the game started before the browser saw the controller. It's kept now."],
+      ["improved", "Controllers: once you've played with one in a browser, Start waits for you to press a button on it (or Play without the controller), instead of giving you a second to do it."]
+    ] },
     { "date": "2026-11-18", "items": [
       ["fixed", "Lap Records: watching a downloaded replay in the game counted its laps as yours. Replays don't count now, and those times are off the boards."],
       ["fixed", "Lap Records: races driven while waiting in an online room sent no laps, and Instant steering was off in them. They count now, like any race on your own."],

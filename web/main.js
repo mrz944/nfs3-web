@@ -90,14 +90,20 @@ function track(e, d = {}) {
 const pageT0 = Date.now();
 let playStats = { played: false, frames: 0, ms: 0 };
 // "Open in Chrome" from an in-app browser can't carry #room=… (an intent link's # is its own),
-// so it comes as ?room=…: back into the hash before anything reads it
+// so it comes as ?room=…: back into the hash before anything reads it. It also carries ?from=app,
+// so the view event can count who made it out of the app (see showInApp); that goes too.
+const fromApp = new URLSearchParams(location.search).get('from') === 'app';
 {
-  const q = new URLSearchParams(location.search), r = q.get('room');
-  if (r && !location.hash) { q.delete('room'); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + '#room=' + encodeURIComponent(r)); }
+  const q = new URLSearchParams(location.search), r = q.get('room'), moveRoom = !!r && !location.hash;
+  if (moveRoom || fromApp) {
+    q.delete('from'); if (moveRoom) q.delete('room');
+    const s = q.toString();
+    history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + (moveRoom ? '#room=' + encodeURIComponent(r) : location.hash));
+  }
 }
 // the game download, for the end-of-visit event: how far it got, and what the page told the visitor
 const dl = { state: 'none', got: 0, total: 0, notice: '' };
-track('view', { w: innerWidth, h: innerHeight, lang: navigator.language, room_link: !!location.hash.match(/room=/) });
+track('view', { w: innerWidth, h: innerHeight, lang: navigator.language, room_link: !!location.hash.match(/room=/), ...(fromApp ? { from_app: true } : {}) });
 window.addEventListener('pagehide', () => track('end', {
   secs: (Date.now() - pageT0) / 1000, played: playStats.played, fps: playStats.ms ? playStats.frames * 1000 / playStats.ms : 0,
   dl: dl.state, dl_pct: dl.total ? Math.floor(dl.got / dl.total * 100) : 0, notice: dl.notice, hidden: document.hidden,
@@ -176,6 +182,11 @@ const usable = () => new Promise((ok) => {
   };
   document.addEventListener('visibilitychange', check); addEventListener('online', check); check();
 });
+// the tab's title while the page is in a background tab: how far the download got, then that the
+// game is ready (people switch tabs during the download and forget it). Back on the page: as before.
+const pageTitle = document.title;
+const tabTitle = (what) => { const t = document.hidden ? `${what} · ${pageTitle}` : pageTitle; if (document.title !== t) document.title = t; };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = pageTitle; });
 async function importPack(base) {
   status('Checking the game download…');
   // DecompressionStream: Safari 16.4 (iOS 16.4) and newer
@@ -235,9 +246,11 @@ async function importPack(base) {
   const show = () => {
     dl.got = got;
     $('progress').value = got / idx.gz;
-    const secs = (performance.now() - t0) / 1000;
+    const secs = (performance.now() - t0) / 1000, left = secs > 5 && rate() > 0 ? (idx.gz - got) / rate() : 0;
     status(`Downloading the game files… ${(got / MB).toFixed(0)} / ${(idx.gz / MB).toFixed(0)} MB` + (secs > 2 && rate() > 0 ? ` · ${(rate() / MB).toFixed(1)} MB/s` : '')
+      + (left ? ` · ${left < 60 ? 'less than a minute' : `about ${Math.round(left / 60)} min`} left` : '')
       + (onPhone() ? ' · Keep this page open: it carries on where it stopped.' : ''));
+    tabTitle(`${Math.floor(got / idx.gz * 100)}%`);
   };
   if (got) log(`game pack ${idx.id}: resuming, ${doneChunks.size}/${idx.chunks.length} chunks already here`);
   // the screen stays on while it downloads (a locked phone stops it); asked again after the page was away
@@ -300,10 +313,14 @@ async function importPack(base) {
         const err = lastErr;
         let free = -1;
         try { const e2 = await navigator.storage.estimate(); free = ((e2.quota || 0) - (e2.usage || 0)) / MB; } catch {}
+        // the disk full: Chrome's estimate() still says 10 GB free then, so the check before the
+        // download can't see it. What's left to unpack, with a margin.
+        const needMb = Math.ceil(sizeOf(idx.chunks.filter((x) => !doneChunks.has(x.name))) / MB) + 50;
         // storage refusing the files (Safari words it "unknown transient reason (e.g. out of memory)")
-        const full = /QuotaExceeded|UnknownError|NoModificationAllowed|InvalidState/.test(err.name) ? ' The browser would not store the files: free some disk space, leave private browsing, or close other tabs with this page.' : '';
-        const out = new Error(`Download failed: ${err.message}.${full} Reload to continue where it stopped.`);
-        out.info = { name: err.name, chunk: c.name, file, free_mb: Math.round(free), hidden: document.hidden, pct: Math.floor(got / idx.gz * 100) };
+        const out = /QuotaExceeded/.test(err.name)
+          ? new Error(`Download stopped: the disk is full. Free about ${needMb} MB of disk space (on Windows usually on drive C:), then reload: the download carries on where it stopped.`)
+          : new Error(`Download failed: ${err.message}.${/UnknownError|NoModificationAllowed|InvalidState/.test(err.name) ? ' The browser would not store the files: free some disk space, leave private browsing, or close other tabs with this page.' : ''} Reload to continue where it stopped.`);
+        out.info = { name: err.name, chunk: c.name, file, free_mb: Math.round(free), need_mb: needMb, hidden: document.hidden, pct: Math.floor(got / idx.gz * 100) };
         throw out;
       }
     }
@@ -317,6 +334,7 @@ async function importPack(base) {
   await writeText(dir, '.download-complete', 'complete');
   dl.state = 'done'; dl.got = idx.gz;
   $('progress').hidden = true;
+  tabTitle('✓ Ready to start');
   // keep the files: Safari otherwise deletes a site's storage after 7 days without a visit. Not on
   // Firefox, which asks the visitor about it (and keeps them anyway unless the disk runs full).
   if (!/Firefox/.test(navigator.userAgent)) navigator.storage.persist?.().then((p) => log('storage: kept for good:', p)).catch(() => {});
@@ -441,6 +459,55 @@ async function keepPadSetup(name) {
     }
   } catch (err) { log('controller: setup not kept:', err.message); }
 }
+// Gas and brake on axes of their own. The game's own setup for a new controller reads both from
+// axis Y (Accelerate = Y up, Brake = Y down), so the page could only send one of them at a time.
+// The page also sends the gas alone on Z and the brake alone on Rz (padState, touchState), so each
+// Start changes player 1's factory Y entries in config.dat to those: the game then takes gas and
+// brake at once, like two keys. A controller the game hasn't saved yet gets the record the game
+// itself writes for one, with Z and Rz, so its first race has them too (a gamepad or the touch
+// controls: every one of those looks the same to the game but for its name; a wheel waits for
+// the game's own record). Found natively (2026-12-02, with the game's Controllers screen): player
+// 1's controls are 4-byte entries from 0x16cc in the screen's order (steer right, steer left,
+// accelerate, brake, then the buttons); an axis entry is 01, the half (ff 80 the upper, 00 7f the
+// lower) and the axis number, the controller in its high nibble. Leaving the Controllers screen
+// doesn't save config.dat; a race start and Exit Game do.
+const PAD_P1 = 0x16c4, PAD_GAS = 0x16d4, PAD_BRAKE = 0x16d8, PAD_REC = 0xe30, PAD_REC_END = 0xeb8;
+const PAD_Y_UP = 0x017f0001, PAD_Y_DOWN = 0x0180ff01, PAD_Z = 0x0280ff01, PAD_RZ = 0x0580ff01;
+function pedalsInConfig(cfg, name, wheel) {      // changes cfg (config.dat's bytes); says what it did
+  const dv = new DataView(cfg.buffer, cfg.byteOffset, cfg.length);
+  let e = PAD_CFG_NAME; while (e < PAD_CFG_NAME + 52 && cfg[e]) e++;
+  const inFile = new TextDecoder('latin1').decode(cfg.subarray(PAD_CFG_NAME, e));
+  if (inFile && (name.startsWith(inFile) || inFile.startsWith(name))) {
+    const gas = dv.getUint32(PAD_GAS, true), brake = dv.getUint32(PAD_BRAKE, true), dev = gas & 0xf0000000;
+    if ((gas & 0x0fffffff) !== PAD_Y_UP || (brake & 0x0fffffff) !== PAD_Y_DOWN || (brake & 0xf0000000) !== dev) return '';
+    dv.setUint32(PAD_GAS, (dev | PAD_Z) >>> 0, true); dv.setUint32(PAD_BRAKE, (dev | PAD_RZ) >>> 0, true);
+    return 'gas and brake moved from axis Y to Z and Rz';
+  }
+  if (wheel || name.length > 51) return '';                       // (the record holds 51 characters)
+  cfg.fill(0, PAD_REC, PAD_REC_END);
+  dv.setUint32(PAD_REC, 1, true); cfg.set(new TextEncoder().encode(name), PAD_CFG_NAME);
+  [0xffffffff, 1, 0xff, 0x4b, 0, 0x65].forEach((v, i) => dv.setUint32(0xe68 + 4 * i, v, true));
+  // player 1 on controller 1: steer X right/left, gas Z, brake Rz, then the game's default buttons
+  // (handbrake A, shift up C, down D, camera B, horn E, look behind = the B key, reset F, spikes G, lights H)
+  [1, 0, 0x0080ff01, 0x007f0001, PAD_Z, PAD_RZ, 0x002, 0x202, 0x302, 0x102, 0x402, 0x42003004, 0x502, 0x602, 0x702]
+    .forEach((v, i) => dv.setUint32(PAD_P1 + 4 * i, v, true));
+  cfg.fill(0, 0x179c, 0x17a8);
+  return `set up for the game${inFile ? ` (it had ${inFile})` : ''}, gas on Z and brake on Rz`;
+}
+async function padPedals(name, wheel) {
+  name = name.replace(/[^\x20-\x7e]/g, '').slice(0, 63);
+  if (!name) return;
+  try {
+    const cfgDir = await (await gameDir()).getDirectoryHandle('fedata').then((d) => d.getDirectoryHandle('config'));
+    const cfg = await fileBytes(cfgDir, 'config.dat');
+    if (!cfg || cfg.length !== 8432) return;
+    const did = pedalsInConfig(cfg, name, wheel);
+    if (!did) return;
+    await writeBytes(cfgDir, 'config.dat', cfg);
+    log(`controller: ${name}: ${did}`);
+    await keepPadSetup(name);                                      // the copy this browser keeps, as it is now
+  } catch (err) { log('controller: gas and brake not set up:', err.message); }
+}
 async function fileBytes(dir, name) { try { return new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer()); } catch { return null; } }
 async function writeBytes(dir, name, bytes) { await writeFile(dir, name, exact(bytes)); }
 
@@ -448,9 +515,10 @@ async function writeBytes(dir, name, bytes) { await writeFile(dir, name, exact(b
 // Game Settings on the start page, kept in this browser (localStorage nfs3.settings) and used
 // when the game starts: intro movies (nfs3.ini NoMovies), fullscreen, the fps counter, the
 // resolutions the game offers (RT_SCREEN, glide.c), the render scale (gpu.c), unlocks
-// (RT_LOCKED, game.c), instant steering (RT_INSTANT_STEER, game.c), controllers, volume and the
+// (RT_LOCKED, game.c), instant steering (RT_INSTANT_STEER, game.c), the smarter automatic gearbox
+// (RT_SMART_GEARS, game.c), speedrun tuning (RT_TUNING, game.c), controllers, volume and the
 // touch controls (setupTouch: steering, size, side, gear buttons; on phones and tablets only).
-const SETTINGS_DEFAULT = { fullscreen: false, fps: false, movies: false, unlock: true, instant: false, pads: false, screen: '1920x1080', quality: '1', volume: 100,
+const SETTINGS_DEFAULT = { fullscreen: false, fps: false, movies: false, unlock: true, instant: false, gears: false, tuning: false, pads: false, screen: '1920x1080', quality: '1', volume: 100,
   touchSteer: 'buttons', touchSize: 'auto', touchSwap: false, touchGears: false };
 const settings = { ...SETTINGS_DEFAULT };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('nfs3.settings') || '{}')); } catch {}
@@ -592,6 +660,7 @@ function showInApp(app) {
     const to = new URL(location.href), room = roomFromHash();
     to.hash = '';
     if (room) to.searchParams.set('room', room);
+    to.searchParams.set('from', 'app');
     log('in-app browser: opening Chrome');
     location.href = `intent://${to.host}${to.pathname}${to.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(to.href)};end`;
   });
@@ -967,12 +1036,13 @@ function setupTouch(mod, canvas, push, keyIndex) {
 // ------------------------------------------------------------------- controllers
 // Gamepads and wheels reach the game as DirectInput joysticks (runtime/dinput.c): every frame
 // each one's state goes into the runtime, 8 axes in DIJOYSTATE order (X Y Z Rx Ry Rz slider
-// slider, -1..1), 32 buttons and the hat. So the game's default joystick setup (steer on X, gas
-// and brake on Y) drives at once:
-//   standard pads: X = left stick, Y = brake - gas (the triggers; else the stick), Z = gas,
-//     Rz = brake (to map them apart), Rx/Ry = right stick; Start pauses, the d-pad also works menus
-//   wheels: X = the wheel; pedals (axes resting at an end) go 0..1 from rest, the first two also
-//     as Y (brake - gas) and alone as Z / Rz; the rest pass through.
+// slider, -1..1), 32 buttons and the hat. Steering is on X, the gas alone on Z and the brake
+// alone on Rz, which padPedals makes player 1's setup in config.dat; Y carries both for the
+// game's own setup (gas up, brake down), as pedalY says:
+//   standard pads: X = left stick, Z = gas trigger, Rz = brake trigger, Rx/Ry = right stick;
+//     Start pauses, the d-pad also works menus
+//   wheels: X = the wheel; pedals (axes resting at an end) go 0..1 from rest, the first two as
+//     Z (gas) and Rz (brake); the rest pass through.
 // The game only takes the controllers it found at start, and the browser only shows one after a
 // button press: the start page asks for a press and says what it found.
 const PAD_BYTES = 116;
@@ -985,7 +1055,10 @@ function padList() {
 }
 const isWheel = (p) => /wheel|racing|driving force|g2[579]\b|g9[02]\b|g923|t150|t248|t300|tmx|t-gt|fanatec|thrustmaster|momo/i.test(p.id);
 const padName = (p) => p.id.replace(/\(.*?\)/g, '').replace(/standard gamepad/i, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Controller';
-const clamp1 = (v) => (v < -1 ? -1 : v > 1 ? 1 : v);
+// Y, for the game's own setup (gas = Y up, brake = Y down): the pedals while either is pressed,
+// the brake over the gas (so braking works with the gas held), else the stick, whose up/down a
+// steering thumb moves too and which mustn't take gas away then
+const pedalY = (gas, brake, stick = 0) => (brake > 0.05 ? brake : gas > 0.05 ? -gas : stick);
 function padState(p) {
   const ax = (i) => p.axes[i] || 0;
   const bv = (i) => (p.buttons[i] ? (typeof p.buttons[i].value === 'number' ? p.buttons[i].value : p.buttons[i].pressed ? 1 : 0) : 0);
@@ -994,7 +1067,7 @@ function padState(p) {
   const hat = (u, r, d, l) => { const x = r - l, y = d - u; if (!x && !y) return -1; return Math.round(((Math.atan2(x, -y) * 18000 / Math.PI) + 36000) % 36000); };
   if (p.mapping === 'standard') {
     const gas = bv(7), brake = bv(6);
-    axes[0] = ax(0); axes[1] = clamp1(ax(1) + brake - gas); axes[2] = gas; axes[3] = ax(2); axes[4] = ax(3); axes[5] = brake;
+    axes[0] = ax(0); axes[1] = pedalY(gas, brake, ax(1)); axes[2] = gas; axes[3] = ax(2); axes[4] = ax(3); axes[5] = brake;
     [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 6, 7, 12, 13, 14, 15, 16].forEach((src, i) => { if (bv(src) > 0.5) buttons |= 1 << i; });
     pov = hat(bv(12) > 0.5, bv(15) > 0.5, bv(13) > 0.5, bv(14) > 0.5);
     return { wheel: false, axes, buttons, pov };
@@ -1007,7 +1080,7 @@ function padState(p) {
   }
   const pedal = (i) => (i === undefined ? 0 : Math.max(0, Math.min(1, (rest[i] - ax(i)) * Math.sign(rest[i]) / 2)));
   axes[0] = ax(0);
-  axes[1] = clamp1(pedal(pedals[1]) - pedal(pedals[0]));
+  axes[1] = pedalY(pedal(pedals[0]), pedal(pedals[1]));
   axes[2] = pedal(pedals[0]); axes[5] = pedal(pedals[1]);
   axes[3] = other[0] !== undefined ? ax(other[0]) : 0; axes[4] = other[1] !== undefined ? ax(other[1]) : 0;
   axes[6] = pedal(pedals[2]); axes[7] = other[2] !== undefined ? ax(other[2]) : 0;
@@ -1019,7 +1092,7 @@ let padSeq = 0;
 const padPrev = { start: false, arrows: [false, false, false, false] };
 const touchState = () => {
   const axes = new Float32Array(8);
-  axes[0] = touchPad.x; axes[1] = clamp1(touchPad.brake - touchPad.gas); axes[2] = touchPad.gas; axes[5] = touchPad.brake;
+  axes[0] = touchPad.x; axes[1] = pedalY(touchPad.gas, touchPad.brake); axes[2] = touchPad.gas; axes[5] = touchPad.brake;
   return { wheel: false, axes, buttons: touchPad.buttons, pov: -1 };
 };
 function writePads(mod, key) {
@@ -1054,11 +1127,11 @@ function watchPads() {
     if (gameStarted && pads.length && !padsAtStart) { el.textContent = `${padName(pads[0])} connected: reload the page to drive with it.`; return; }
     if (gameStarted) return;
     el.textContent = !settings.pads ? ''
-      : pads.length ? `Controller: ${pads.map(padName).join(', ')}. Set it up in Options › Controllers.` : 'Controller or wheel? Press any button on it before Start.';
+      : pads.length ? `Controller: ${pads.map(padName).join(', ')}. It drives right away (change it in the game's Options › Controllers).` : 'Controller or wheel? Start Game asks for a press on it.';
   };
   watchPads.show = show;
   window.addEventListener('gamepadconnected', (e) => { log(`controller connected: ${e.gamepad.id} (${e.gamepad.mapping || 'raw'} mapping, ${e.gamepad.axes.length} axes, ${e.gamepad.buttons.length} buttons)`); show();
-    if (gameStarted && !padsAtStart) { rememberPad(); $('hint').textContent = 'Controller connected: reload the page to drive with it (the game looks for controllers at start)'; $('hint').hidden = false; } });
+    if (gameStarted && !padsAtStart) { $('hint').textContent = 'Controller connected: reload the page to drive with it (the game looks for controllers at start)'; $('hint').hidden = false; } });
   window.addEventListener('gamepaddisconnected', show);
   show();
 }
@@ -1183,29 +1256,27 @@ const phase = {};
 const mark = (k) => { if (phase[k] == null) phase[k] = Math.round(performance.now() / 100) / 10; };
 
 // The game looks for controllers once, a moment after Start, and the browser only shows one after
-// a button press. A browser that played with a controller before waits for it here (or for "Play
-// without the controller"): a game started without it also saves its settings without the
-// controller's buttons, and the player has to set them up again.
-const PAD_KEY = 'nfs3.pad';
+// a button press. With Gamepads and wheels on and no controller seen yet, Start waits over the
+// whole page for a press on one (or "Start without it", Enter or Esc) before anything loads. Not on
+// phones: there the touch controls are the controller, and tilt steering has to be asked for
+// inside the Start tap.
 function waitForPad() {
-  let want = '';
-  try { want = localStorage.getItem(PAD_KEY) || ''; } catch {}
-  if (!want || !settings.pads || padList().length || touchWanted()) return Promise.resolve();
-  const t0 = performance.now();
-  status(`Press any button on your controller (${want}) to drive with it…`);
-  $('pad-skip').hidden = false;
+  const box = $('padask'), t0 = performance.now();
   return new Promise((done) => {
-    const finish = (why) => {
-      clearInterval(poll); clearTimeout(limit); $('pad-skip').hidden = true;
-      log(`controller: ${why} after ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-      done();
+    let timer = 0;
+    const end = (why) => {
+      clearInterval(timer); removeEventListener('gamepadconnected', check); removeEventListener('keydown', key, true);
+      box.hidden = true; log(`controller prompt: ${why} after ${((performance.now() - t0) / 1000).toFixed(1)} s`); done();
     };
-    const poll = setInterval(() => { if (padList().length) finish(`${padName(padList()[0])} found`); }, 100);
-    const limit = setTimeout(() => finish('none pressed, starting without'), 20e3);
-    $('pad-skip').onclick = () => { try { localStorage.removeItem(PAD_KEY); } catch {} finish('the player started without it'); };
+    const check = () => { const p = padList(); if (p.length) end(`${padName(p[0])} pressed`); };
+    const key = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); end('started without one'); } };
+    $('padask-skip').onclick = () => end('started without one');
+    addEventListener('gamepadconnected', check); addEventListener('keydown', key, true);
+    timer = setInterval(check, 100);                       // some browsers only fill getGamepads() a moment later
+    box.hidden = false; $('padask-skip').focus();
+    check();
   });
 }
-const rememberPad = () => { const p = padList()[0]; if (p) try { localStorage.setItem(PAD_KEY, padName(p)); } catch {} };
 
 // ------------------------------------------------------------- autopilot
 // When the room's countdown ends, the game walks its own menus (runtime/autopilot.c): Connect
@@ -1276,10 +1347,9 @@ setInterval(autoCheckGo, 2000);
 
 async function start() {
   $('start').disabled = true;
-  mark('click');
-  await waitForPad();
+  if (settings.pads && !padList().length && !touchWanted() && !new URLSearchParams(location.search).has('autostart')) await waitForPad();
+  mark('click');                                                     // after the controller prompt: the load phases stay the game's
   padsAtStart = padList().length;
-  if (padsAtStart) rememberPad();
   // phones: the touch controls are the game's controller, unless a real one is connected
   touchPad.on = touchWanted() && !padsAtStart;
   if (touchPad.on && settings.touchSteer === 'tilt') askTilt();      // still inside the Start tap
@@ -1294,12 +1364,13 @@ async function start() {
   // doesn't make (it has no files)
   try { await (await (await gameDir()).getDirectoryHandle('fedata')).getDirectoryHandle('save', { create: true }); } catch {}
   if (padsAtStart) await keepPadSetup(padName(padList()[0]));
+  if (padsAtStart || touchPad.on) await padPedals(padsAtStart ? padName(padList()[0]) : 'Touch controls', padsAtStart && isWheel(padList()[0]));
   await writeGameName($('pname')?.value);
   const startT = performance.now();
   const dev = await deviceInfo();
   log('device:', Object.entries(dev).map(([k, v]) => `${k}=${v}`).join(' '));
   if (dev.software) log('WARNING: the browser renders without the GPU (hardware acceleration is off or blocked); expect low frame rates');
-  track('start', { online: !!net.id, instant: !!settings.instant, gpu: String(dev.gpu || ''), dpr: dev.dpr, cores: dev.cores, software: !!dev.software });
+  track('start', { online: !!net.id, instant: !!settings.instant, gears: !!settings.gears, tuning: !!settings.tuning, gpu: String(dev.gpu || ''), dpr: dev.dpr, cores: dev.cores, software: !!dev.software });
   if (net.id) track('online_start', { players: net.peers.size + 1 });
   if (net.id) log(`online: room ${net.room} "${net.info?.name}", ${net.peers.size + 1} player(s), node ${net.id}`);
   log('loading dist/nfs3.js');
@@ -1325,7 +1396,7 @@ async function start() {
       log('ERROR game exited, code', code); track('error', { kind: 'exit', msg: 'code ' + code }); gameStopped('The game closed itself (see the log). Reload the page to start again.');
     },
     // the screen in pixels, landscape: the game offers the resolutions that fit (glide.c)
-    arguments: ['/opfs/nfs3', `RT_SCREEN=${settings.screen === 'auto' ? screenPixels() : settings.screen}`, ...(settings.unlock ? [] : ['RT_LOCKED=1']), ...(settings.instant ? ['RT_INSTANT_STEER=1'] : [])],
+    arguments: ['/opfs/nfs3', `RT_SCREEN=${settings.screen === 'auto' ? screenPixels() : settings.screen}`, ...(settings.unlock ? [] : ['RT_LOCKED=1']), ...(settings.instant ? ['RT_INSTANT_STEER=1'] : []), ...(settings.gears ? ['RT_SMART_GEARS=1'] : []), ...(settings.tuning ? ['RT_TUNING=1'] : [])],
     // controllers before the game looks for them (it does once, right at start)
     preRun: [(m) => { try { writePads(m); } catch {} }],
     print: (t) => console.log(t),
@@ -1527,8 +1598,24 @@ function nameHint(state, pre = '') {
   const h = $('name-hint'); if (!h) return;
   if (!playersOn || !NAME_HINTS[state]) { h.hidden = true; return; }
   const [cls, text] = NAME_HINTS[state];
+  showNameHint(cls, `${pre ? pre + ' ' : ''}${text}`, 'Use on another device');
+}
+function showNameHint(cls, text, link) {
+  const h = $('name-hint'); if (!h) return;
   h.className = 'namehint ' + cls; h.hidden = false;
-  h.replaceChildren(document.createTextNode(`${pre ? pre + ' ' : ''}${text} `), Object.assign(document.createElement('a'), { href: '#player', textContent: 'Use on another device' }));
+  h.replaceChildren(document.createTextNode(text + ' '), Object.assign(document.createElement('a'), { href: '#player', textContent: link }));
+}
+// The name field never keeps another player's name: the game would show it and the lap records
+// wouldn't (laps.mjs counts the laps under the player's own name). A player with a name goes back
+// to it; one without gets a new PlayerNNNN (or the one the server gave it). The hint says so,
+// until the name changes again.
+let stand_in = '';                // the PlayerNNNN a browser without a player was given (kept)
+function nameTaken(asked, own = '') {
+  const f = $('pname');
+  const n = own || me.n || (stand_in ||= randomName());
+  if (f && f.value.trim() !== n) { f.value = n; try { localStorage.setItem('nfs3.name', n); } catch {} }
+  log(`name: ${asked} is another player's name, racing as ${n}`);
+  showNameHint('bad', `${asked} is already taken by another player, so your laps count as ${n}. Pick another name, or if ${asked} is yours, enter its passphrase:`, 'Use on another device');
 }
 // the server's word on our player ({p, n}): the name field follows it
 function playerIs(r, why = '') {
@@ -1538,7 +1625,21 @@ function playerIs(r, why = '') {
   const f = $('pname');
   if (r.n && f && f.value.trim() !== r.n) { f.value = r.n; try { localStorage.setItem('nfs3.name', r.n); } catch {} }
   if (changed) { log(`player ${r.p} ${r.n}${why ? ` (${why})` : ''}`); document.dispatchEvent(new Event('nfs3-player')); }
-  nameHint('yours');
+  if (r.n) nameHint('yours');
+  keepHint();
+}
+// Keep the passphrase: a browser that loses its site data (cleared, or a browser that doesn't keep
+// it for good) loses its player, and only the 8 words bring it back. Shown under the name until
+// the words were copied, downloaded or saved once (setupPlayer).
+const PP_KEPT = 'nfs3.ppKept';
+async function keepHint() {
+  const h = $('pp-hint'); if (!h) return;
+  let kept = false; try { kept = !!localStorage.getItem(PP_KEPT); } catch {}
+  if (kept || !me.p || !me.n || !me.words) { h.hidden = true; return; }
+  const lasting = await navigator.storage?.persisted?.().catch(() => true) ?? true;
+  h.className = 'namehint' + (lasting ? '' : ' bad'); h.hidden = false;
+  h.replaceChildren(document.createTextNode(`Keep your passphrase somewhere safe: it's the only way back to ${me.n} and its lap records if this browser loses its data${lasting ? '' : " (this browser hasn't promised to keep this site's data)"}. `),
+    Object.assign(document.createElement('a'), { href: '#player', textContent: 'Show my passphrase' }));
 }
 
 function setupOnline() {
@@ -1559,7 +1660,9 @@ function setupOnline() {
     const r = await playerApi('__me', { k: me.k, n: myName(), s: logSession });
     if (!r) return;
     playersOn = true;
-    if (r.p) playerIs(r, r.claimed ? 'took the lap records from before under this name' : '');
+    if (r.p && r.n) { playerIs(r, r.claimed ? 'took the lap records from before under this name' : ''); return; }
+    if (r.p) playerIs(r);              // a player without a name yet: r.state is about the field's name
+    if (r.state === 'taken') nameTaken(myName());
     else nameHint(r.state);
   });
   let checkTimer = 0;
@@ -1582,8 +1685,10 @@ function setupOnline() {
     if (!r) return;
     if (r.error) {
       log(`name: ${n} not taken (${r.error})`);
-      if (r.p) playerIs(r);          // back to the name the player has (no player yet: the field keeps what was typed)
-      nameHint(r.error, `${n}:`); return;
+      if (r.p) playerIs(r);          // back to the name the player has
+      if (r.error === 'taken') nameTaken(n, r.n);
+      else nameHint(r.error, `${n}:`);
+      return;
     }
     playerIs(r, r.claimed ? 'took the lap records from before under this name' : 'new name');
     net.rename(r.n);
@@ -1803,9 +1908,11 @@ function setupOnline() {
 
 // ---------------------------------------------------------------- lap records
 // The runtime reports each lap the player finishes (Module.onLap, runtime/game.c): the track
-// number, flags (FLAG in laps.mjs: backward, mirrored, night, weather, instant steering), the
-// car's model code, the lap, the race's laps and the time in the game's 1/64 s ticks. They go
-// to /__lap (laps.mjs), unless mods are on; the start page shows the boards from /__laps.
+// number, flags (FLAG in laps.mjs: backward, mirrored, night, weather, instant steering, the
+// smarter automatic gearbox), the
+// car's model code, the lap, the race's laps and the time in the game's 1/64 s ticks; a cheat code
+// on adds 128. They go to /__lap (laps.mjs), with 64 when mods are on; the start page shows the
+// boards from /__laps: the standard ones and, apart, cheats & mods.
 const TRACKS = ['Hometown', 'Redrock Ridge', 'Atlantica', 'Rocky Pass', 'Country Woods', 'Lost Canyons', 'Aquatica', 'The Summit', 'Empire City'];
 const CARS = {
   '456g': 'Ferrari 456M GT', amd7: 'Aston Martin DB7', corv: 'Chevrolet Corvette', cout: 'Lamborghini Countach', diab: 'Lamborghini Diablo SV',
@@ -1813,7 +1920,7 @@ const CARS = {
   jxk8: 'Jaguar XK8', jxkr: 'Jaguar XKR', knoc: 'Knockout', lcop: 'Pursuit Diablo SV', lstm: 'Lister Storm', merc: 'Mercedes CLK-GTR',
   peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
 };
-const LAP_TAGS = [[16, 'IS', 'instant steering'], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
+const LAP_TAGS = [[128, 'CHT', 'driven with a cheat code on (GOFAST and the like)', 'cht'], [64, 'MOD', 'driven with mods on'], [16, 'IS', 'instant steering'], [32, 'AT', 'smarter automatic gearbox'], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
 const trackName = (t) => TRACKS[t] || `Track ${t + 1}`;
 const carName = (c) => CARS[c] || String(c).toUpperCase();
 const lapTime = (t) => `${Math.floor(t / 3840)}:${String(Math.floor(t / 64) % 60).padStart(2, '0')}.${String(Math.floor((t % 64) * 100 / 64)).padStart(2, '0')}`;
@@ -1822,19 +1929,21 @@ let gameHere = false;          // the game files are in this browser (refresh() 
 const races = raceTracker();      // each lap's race, for its replay (replay-watch.js)
 function reportLap(track, flags, code, lap, laps, ticks) {
   const car = String.fromCharCode(code & 255, (code >>> 8) & 255, (code >>> 16) & 255, code >>> 24).replace(/\0[^]*$/, '').toLowerCase();
-  log(`lap ${lap}/${laps}: ${lapTime(ticks)} on ${trackName(track)}${flags & 1 ? ' backward' : ''} in the ${carName(car)}${modsOn ? ' (mods on: not sent to the lap records)' : ''}`);
-  if (modsOn) return;
+  const f = (flags & 0x9f) | (modsOn ? 64 : 0);
+  log(`lap ${lap}/${laps}: ${lapTime(ticks)} on ${trackName(track)}${flags & 1 ? ' backward' : ''} in the ${carName(car)}${f & 192 ? ` (${[f & 128 && 'cheat code', f & 64 && 'mods'].filter(Boolean).join(' and ')} on: for the cheats & mods boards)` : ''}`);
   const n = cleanName($('pname')?.value).trim();
   if (!n) return;
   const race = races.forLap(track, flags, lap, laps);
   // with the player key: the lap is the player's, under its name on the server (players.mjs)
   fetch('__lap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
-    body: JSON.stringify({ n, k: me.k || undefined, s: logSession, race: race.id, track, f: flags & 31, car, lap, laps, ticks, b: buildInfo?.built || '' }) })
+    body: JSON.stringify({ n, k: me.k || undefined, s: logSession, race: race.id, track, f, car, lap, laps, ticks, b: buildInfo?.built || '' }) })
     .then(async (r) => {
       const d = await r.json().catch(() => null);
       if (!r.ok) { log(`lap records: not sent (${d?.error === 'taken' ? `${n} is another player's name` : d?.error || r.status})`); return; }
       if (d?.p) { playerIs(d); race.sent++; try { localStorage.setItem('nfs3.lapAt', String(Date.now())); } catch {} }
-      if (d?.best) log('lap records: a new best lap for', d?.n || n);
+      // the name was another player's: the lap counts under this player's own name (laps.mjs)
+      if (d?.taken && d?.n) { log(`lap records: sent as ${d.n} (${d.taken} is another player's name)`); nameTaken(d.taken, d.n); }
+      if (d?.best) log(`lap records: a new best lap for ${d?.n || n}${d.apart ? ' on the cheats & mods boards' : ''}`);
     }).catch(() => {});
 }
 // Lap Records' two tabs: the boards and the most active racers
@@ -1850,10 +1959,15 @@ function setupRecordTabs() {
 function setupLaps() {
   setupRecordTabs();
   const sel = $('laps-track');
-  let data = null, dir = 'f', want = '2';
-  try { want = localStorage.getItem('nfs3.lapsTrack') || want; dir = localStorage.getItem('nfs3.lapsDir') === 'b' ? 'b' : 'f'; } catch {}
+  // kind: '' the standard boards, ':x' cheats & mods (laps.mjs)
+  let data = null, dir = 'f', want = '2', kind = '';
+  try {
+    want = localStorage.getItem('nfs3.lapsTrack') || want; dir = localStorage.getItem('nfs3.lapsDir') === 'b' ? 'b' : 'f';
+    kind = localStorage.getItem('nfs3.lapsKind') === ':x' ? ':x' : '';
+  } catch {}
   for (const b of $('laps-dir').children) b.classList.toggle('on', b.dataset.d === dir);
-  const board = (t, d) => data?.boards?.[`${t}:${d}`] || [];
+  for (const b of $('laps-kind').children) b.classList.toggle('on', b.dataset.k === kind);
+  const board = (t, d) => data?.boards?.[`${t}:${d}${kind}`] || [];
   function options() {
     const ids = new Set(TRACKS.map((_, i) => i));
     for (const k of Object.keys(data?.boards || {})) ids.add(Number(k.split(':')[0]));
@@ -1871,9 +1985,9 @@ function setupLaps() {
     $('laps-list').replaceChildren(...(rows.length ? rows.map((r, i) => el('li', { className: mine(r) ? 'me' : '' },
       el('span', { className: 'r', textContent: i + 1 }), el('span', { className: 'n', textContent: r.n }),
       el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
-      el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...LAP_TAGS.filter(([b]) => r.f & b).map(([, t, title]) => el('span', { className: 'ltag', textContent: t, title })),
+      el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...LAP_TAGS.filter(([b]) => r.f & b).map(([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'ltag', textContent: t, title })),
         ...(r.rp ? [el('a', { className: 'rpl', href: `__replay/${r.rp}.rp3`, textContent: '▶ replay', title: `The game's replay of ${r.n}'s race: this was lap ${r.lap}${r.laps ? ` of ${r.laps}` : ''}`, onclick: (e) => takeReplay(e, r) })] : []))))
-      : [el('li', { className: 'muted', textContent: `No laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'} yet. Finish one and it shows here.` })]));
+      : [el('li', { className: 'muted', textContent: `No${kind ? ' cheat code or mods' : ''} laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'} yet.${kind ? '' : ' Finish one and it shows here.'}` })]));
     const names = new Set(); for (const b of Object.values(data?.boards || {})) for (const r of b) names.add(r.p || 'n:' + r.n.toLowerCase());
     $('laps-count').textContent = names.size ? `${names.size} racer${names.size === 1 ? '' : 's'}` : 'no laps yet';
     teaser(mine);
@@ -1928,6 +2042,12 @@ function setupLaps() {
     dir = d; try { localStorage.setItem('nfs3.lapsDir', dir); } catch {}
     for (const b of $('laps-dir').children) b.classList.toggle('on', b === e.target);
     draw();
+  };
+  $('laps-kind').onclick = (e) => {
+    const k = e.target.dataset?.k; if (k == null) return;
+    kind = k; try { localStorage.setItem('nfs3.lapsKind', kind); } catch {}
+    for (const b of $('laps-kind').children) b.classList.toggle('on', b === e.target);
+    options(); draw();
   };
   $('pname')?.addEventListener('input', () => data && draw());
   document.addEventListener('nfs3-player', () => poll());       // a new name or another player: fresh boards
@@ -2164,14 +2284,18 @@ function setupPlayer() {
     }
   }
   const text = () => `nfs3.xyz passphrase of ${name()}\n\n${me.words}\n\nOn another phone or computer: nfs3.xyz > Your name > Use on another device, then enter these words to race there as ${name()}, with your lap records.\nKeep them to yourself: anyone who has them can race as you.\n`;
-  $('pl-copy').onclick = () => navigator.clipboard?.writeText(me.words).then(() => note('Copied.'), () => note('Copying didn\'t work here: select the words and copy them.'));
+  // the words were kept somewhere: the reminder under the name goes (keepHint)
+  const kept = () => { try { localStorage.setItem(PP_KEPT, '1'); } catch {} keepHint(); };
+  $('pl-copy').onclick = () => navigator.clipboard?.writeText(me.words).then(() => { note('Copied.'); kept(); }, () => note('Copying didn\'t work here: select the words and copy them.'));
+  $('pl-words').addEventListener('copy', kept);
   $('pl-download').onclick = () => {
+    kept();
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text()], { type: 'text/plain' })), download: 'nfs3-passphrase.txt' });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
   // Chrome, Edge: into the browser's own passwords, which sync to the player's other devices
   $('pl-save').onclick = async () => {
-    try { await navigator.credentials.store(new window.PasswordCredential({ id: name(), name: name(), password: me.words })); note('Saved in the browser\'s passwords (if it asked, and you said yes).'); }
+    try { await navigator.credentials.store(new window.PasswordCredential({ id: name(), name: name(), password: me.words })); note('Saved in the browser\'s passwords (if it asked, and you said yes).'); kept(); }
     catch (e) { note(`The browser didn't save it (${e.name}). Copy the words instead.`); }
   };
   $('pl-in').addEventListener('input', () => {
@@ -2189,15 +2313,18 @@ function setupPlayer() {
     const who = await playerApi('__me', { k, s: logSession });
     if (!who) { msg('The server didn\'t answer. Try again in a moment.'); return; }
     if (!who.p) { msg('No player has this passphrase. Check the words.'); return; }
-    const bring = me.p && me.p !== who.p && $('pl-bring').checked, was = name();
+    // (was: the player's own name; the field may hold a name it never had)
+    const bring = me.p && me.p !== who.p && $('pl-bring').checked, was = me.n || 'this browser';
     if (bring) {
       const m = await playerApi('__merge', { k, from: me.k, s: logSession });
       if (!m?.p) { msg('Bringing the lap records along didn\'t work. Try again in a moment.'); return; }
     }
     await setKey(words);
+    try { localStorage.setItem(PP_KEPT, '1'); } catch {}      // typed in from somewhere: it is kept
     playerIs(who, `passphrase from another device${bring ? `, with the lap records of ${was}` : ''}`);
     draw(); $('pl-in').value = ''; $('pl-read').textContent = '';
-    msg(`This browser now races as ${who.n}${bring ? `, with ${was}'s lap records` : ''}.`, true);
+    const as = who.n || 'that player';
+    msg(`This browser now races as ${as}${bring ? `, with ${was === 'this browser' ? "this browser's" : `${was}'s`} lap records` : ''}.${who.n ? '' : ' It has no name yet: pick one under Your name.'}`, true);
   });
   $('pl-forget').addEventListener('click', async (e) => {
     e.preventDefault();
@@ -2270,7 +2397,9 @@ async function init() {
     }
     // the server sends COOP/COEP (serve.mjs); a browser that still isn't isolated is too old or locked down
     status('This browser can\'t run the game: it is too old or a setting or extension blocks what the game needs (SharedArrayBuffer). Try an up-to-date Chrome, Edge, Firefox or Safari.', true);
-    dl.notice = 'not_isolated'; track('error', { kind: 'browser', msg: 'not cross-origin isolated' });
+    // (framed and host: in another site's frame, or through a translating proxy, the headers don't hold)
+    let framed = true; try { framed = window.top !== window; } catch {}
+    dl.notice = 'not_isolated'; track('error', { kind: 'browser', msg: 'not cross-origin isolated', framed, host: location.hostname });
     return;
   }
   // no WebGL2 (hardware acceleration off, GPU blocklisted): the game would run behind a black screen
@@ -2282,13 +2411,17 @@ async function init() {
     return;
   }
   if (!navigator.storage?.getDirectory) { status('This browser has no Origin Private File System support.', true); return; }
-  // Firefox private windows (and some privacy settings) refuse the storage the game files go in
-  try { await navigator.storage.getDirectory(); } catch (e) {
-    status(/Firefox/.test(navigator.userAgent)
-      ? 'Firefox private windows can\'t keep the game files (about 400 MB). Open this page in a normal Firefox window.'
-      : 'This browser won\'t let the page keep the game files (about 400 MB): a private window or a privacy setting blocks it. Open this page in a normal window.', true);
-    dl.notice = 'nostorage'; log('storage: not available:', e.name, e.message); track('error', { kind: 'nostorage', msg: `${e.name}: ${e.message}` });
-    return;
+  // Firefox private windows (and some privacy settings) refuse the storage the game files go in.
+  // Safari's refusal is an UnknownError it calls transient: asked again, it often gives it.
+  for (let tries = 1; ; tries++) {
+    try { await navigator.storage.getDirectory(); if (tries > 1) log(`storage: available at try ${tries}`); break; } catch (e) {
+      if (e.name === 'UnknownError' && tries < 4) { log(`storage: not available (${e.message}), asking again`); await new Promise((ok) => setTimeout(ok, 1000 * tries)); continue; }
+      status(/Firefox/.test(navigator.userAgent)
+        ? 'Firefox won\'t let this page keep the game files (about 400 MB). That happens in a private window, with History set to "Never remember history", or with cookies blocked for this site (Settings › Privacy & Security). Open the page in a normal window, or change that setting, then reload.'
+        : 'This browser won\'t let the page keep the game files (about 400 MB): a private window or a privacy setting blocks it. Open this page in a normal window.', true);
+      dl.notice = 'nostorage'; log('storage: not available:', e.name, e.message); track('error', { kind: 'nostorage', msg: `${e.name}: ${e.message}`, tries });
+      return;
+    }
   }
   if (!(await oneTab())) {
     status(`NFS3 is already open in another tab or window. Close that one${tabs ? ', or play here instead' : ''}: this page carries on by itself then.`, true);
