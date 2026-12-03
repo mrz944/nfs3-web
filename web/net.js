@@ -80,6 +80,7 @@ export class Net extends EventTarget {
     this.token = null;           // lets the network worker's socket speak for us (relay.mjs attach)
     this.useWorker = false;      // the network worker (net-worker.js) carries the packets, see startWorker()
     this.worker = null; this.workerOn = false; this.workerRelay = false; this.canTransfer = null;
+    this.load = { out: 0, in: 0, ms: 0 };   // the page's own packet work, for the lag log (pageLoad)
     this.ice = ICE; this.iceAt = 0; this.turn = false;
     this.player = null;          // () => Promise<{k, s}>: the page's player key (players.mjs), sent with create/hello
     this.lobby = null;           // the room as the race's lobby (lobby.mjs): race, members' cars and Ready, chat, phase
@@ -370,10 +371,12 @@ export class Net extends EventTarget {
     this.mod = mod;
     // called (on this thread) by runtime/net.c for every packet the game sends: [dst 6][packet]
     mod.netSend = (ptr, len) => {
+      const t0 = performance.now();
       const buf = mod.HEAPU8.slice(ptr, ptr + len); mod._free(ptr);
       const dst = hex(buf.subarray(0, 6)), pkt = buf.subarray(6);
       if (dst === BCAST) { for (const id of this.peers.keys()) this.sendTo(id, pkt); }
       else this.sendTo(dst, pkt);
+      this.load.out++; this.load.ms += performance.now() - t0;
     };
     for (const [src, pkt] of this.queue) this.deliver(src, pkt);
     this.queue = [];
@@ -398,7 +401,13 @@ export class Net extends EventTarget {
       else if (d.attached) { this.workerRelay = true; this.postPeers(); this.emit('log', 'network worker on: packets bypass the main thread'); }
       else if (d.closed) { this.workerRelay = false; this.postPeers(); this.emit('log', 'network worker: relay socket closed, the page relays meanwhile'); }
       else if (d.error) { this.workerRelay = false; this.postPeers(); this.emit('log', `network worker: relay socket refused (${d.error}), the page relays`); }
-      else if (d.stats) for (const [id, [tx, txRelay, rx, rxRelay, gaps, recovered]] of Object.entries(d.stats)) { const p = this.peers.get(id); if (p) { const c = p.ctr; c.tx += tx; c.txRelay += txRelay; c.rx += rx; c.rxRelay += rxRelay; p.rx.gaps += gaps || 0; p.rx.recovered += recovered || 0; p.rx.hi = (p.rx.hi || 0) + (rx - rxRelay); if (rx) c.last = performance.now(); } }
+      else if (d.stats) for (const [id, [tx, txRelay, rx, rxRelay, gaps, recovered, maxGap, lastAgo]] of Object.entries(d.stats)) {
+        const p = this.peers.get(id); if (!p) continue;
+        const c = p.ctr; c.tx += tx; c.txRelay += txRelay; c.rx += rx; c.rxRelay += rxRelay;
+        p.rx.gaps += gaps || 0; p.rx.recovered += recovered || 0; p.rx.hi = (p.rx.hi || 0) + (rx - rxRelay);
+        c.maxGap = Math.max(c.maxGap, maxGap || 0);
+        if (lastAgo >= 0) { c.last = performance.now() - lastAgo; c.reported = performance.now(); }
+      }
     };
     w.onerror = (e) => { this.workerRelay = false; this.postPeers(); this.emit('log', 'network worker error ' + (e.message || '')); };
     return w;
@@ -458,10 +467,21 @@ export class Net extends EventTarget {
       c.last = now;
     }
     if (!mod) { if (this.queue.length < 256) this.queue.push([srcId, pkt]); return; }
+    const t0 = performance.now();
     const n = 6 + pkt.length, p = mod._malloc(n);
     mod.HEAPU8.set(unhex(srcId), p); mod.HEAPU8.set(pkt, p + 6);
     mod._rt_net_packet(p, n);
     mod._free(p);
+    this.load.in++; this.load.ms += performance.now() - t0;
+  }
+  // for the lag log: the packets this page's main thread handled since the last call, and the
+  // time it took (sending includes the data channel's or socket's send); resets
+  pageLoad() {
+    const l = this.load;
+    const skipped = this.workerOn && this.mod?._rt_net_page_skipped ? this.mod._rt_net_page_skipped() >>> 0 : null;
+    const s = `page packets out=${l.out} in=${l.in} ${l.ms.toFixed(1)}ms${skipped != null ? ` worker-only=${skipped - (this.skipWas ?? skipped)}` : ''}`;
+    this.skipWas = skipped; this.load = { out: 0, in: 0, ms: 0 };
+    return s;
   }
 
   // round trip to a peer: measured on the direct link, else through the relay (our way to the
@@ -514,12 +534,16 @@ export class Net extends EventTarget {
   // one line per peer for the lag log (main.js, every 2 s while racing online); resets the counters
   netStats() {
     return [...this.peers.values()].map((p) => {
-      const c = p.ctr, r = this.rttTo(p);
+      const c = p.ctr, r = this.rttTo(p), now = performance.now();
+      // how long nothing came from p: the worker reports every 2 s how long ago its last packet
+      // was, so until its next report that figure stands (counting from now would call a busy
+      // link quiet between reports)
+      const quiet = !c.last ? 0 : c.reported && now - c.reported < 2500 ? c.reported - c.last : now - c.last;
       const lost = Math.max(0, p.rx.gaps - p.rx.recovered) - Math.max(0, c.gaps - c.recovered);
       const line = `${p.name}: ${p.direct ? (p.turn ? 'TURN' : 'direct') : 'RELAY'} rtt=${r != null ? Math.round(r) : '?'} relay=${this.relayRtt != null ? Math.round(this.relayRtt) : '?'}`
         + ` tx=${c.tx}${c.txRelay ? `(${c.txRelay} relay)` : ''} rx=${c.rx}${c.rxRelay ? `(${c.rxRelay} relay)` : ''}`
         + ` lost=${lost} recovered=${p.rx.recovered - c.recovered} maxgap=${Math.round(c.maxGap)}ms state=${p.state}`
-        + (c.last && performance.now() - c.last > 1000 ? ` silent=${Math.round(performance.now() - c.last)}ms` : '');
+        + (quiet > 1000 ? ` silent=${Math.round(quiet)}ms` : '');
       Object.assign(c, { tx: 0, txRelay: 0, rx: 0, rxRelay: 0, maxGap: 0, gaps: p.rx.gaps, recovered: p.rx.recovered });
       return line;
     });

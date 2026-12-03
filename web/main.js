@@ -1502,8 +1502,9 @@ async function deviceInfo() {
 }
 
 // Perf log: every 2 s while the game runs, this browser's frame pacing (frames shown, frames
-// the game made, time the game waited for the screen, render scale) and, online, one part per
-// peer (link, round trip, packets, losses, longest gap between packets). It goes to the server
+// the game made, time the game waited for the screen, the time each frame took to draw on the
+// page (main=), the page's long tasks (long=), render scale) and, online, the page's own packet
+// work, then one part per peer (link, round trip, packets, losses, longest gap between packets). It goes to the server
 // with the rest of the log (build/clientlogs/), so lag can be looked at afterwards.
 //
 // It also lowers the render scale when the GPU can't keep up: the game draws 640x480 and we
@@ -1520,6 +1521,12 @@ function startPerfLog(mod) {
   mod._rt_gpu_set_max_scale(maxScale);
   log(`perf: render scale limit ${maxScale}${forced ? ' (fixed: Sharpness setting or ?scale)' : ''}`);
   const stats = () => { const p = mod._rt_gpu_stats() >> 3; return Array.from(mod.HEAPF64.subarray(p, p + 6)); };
+  // the page's main thread held up for 50 ms or more at a time (Chromium reports these; others: not shown)
+  const busy = { n: 0, ms: 0, max: 0, on: false };
+  try {
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) { busy.n++; busy.ms += e.duration; busy.max = Math.max(busy.max, e.duration); } }).observe({ type: 'longtask', buffered: false });
+    busy.on = true;
+  } catch {}
   let t = performance.now(), prev = stats();
   setInterval(() => {
     const now = performance.now(), secs = (now - t) / 1000; t = now;
@@ -1531,7 +1538,9 @@ function startPerfLog(mod) {
     if (visible && shown > 5) { net.myFps = Math.round(shown); try { localStorage.setItem('nfs3.lastFps', String(net.myFps)); } catch {} }
     log(`perf ${visible ? '' : '[tab hidden] '}fps=${Math.round(shown)} made=${Math.round(made)} replaced=${rep} wait=${Math.round(waitShare * 100)}% hz=${Math.round(hz)}`
       + ` maxframe=${Math.round(hitch.game)}ms raf=${Math.round(hitch.raf)}ms main=${(hitch.mainMs / Math.max(1, iv.length)).toFixed(1)}/${Math.round(hitch.mainMax)}ms scale=${scale} (${fw}x${fh})`
-      + (net.id ? ' | ' + (net.netStats().join(' | ') || 'no peers') : ''));
+      + (busy.on ? ` long=${busy.n}/${Math.round(busy.ms)}ms/max${Math.round(busy.max)}` : '')
+      + (net.id ? ' | ' + net.pageLoad() + ' | ' + (net.netStats().join(' | ') || 'no peers') : ''));
+    Object.assign(busy, { n: 0, ms: 0, max: 0 });
     // frames are waiting for the screen, but the screen runs well below its refresh rate: GPU-bound
     const gpuBound = visible && hitch.lastFresh && shown < hz * 0.9 && (waitShare > 0.2 || rep > secs * 3);
     slow = gpuBound ? slow + 1 : 0;
