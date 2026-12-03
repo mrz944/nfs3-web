@@ -2026,10 +2026,12 @@ function setupLaps() {
         el('span', { className: 't', textContent: `${trackName(Number(t))}${d === 'b' ? ' backward' : ''}` }),
         el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
         el('span', { className: 'w', textContent: own.length ? `#${rank} · ${carName(r.car)}` : `${r.n} · ${carName(r.car)}` }));
-      li.onclick = () => {
-        want = t; dir = d === 'b' ? 'b' : 'f';
-        try { localStorage.setItem('nfs3.lapsTrack', want); localStorage.setItem('nfs3.lapsDir', dir); } catch {}
+      li.onclick = () => {                         // the board key: track:direction, ':x' cheats & mods
+        want = t; dir = d === 'b' ? 'b' : 'f'; kind = k.endsWith(':x') ? ':x' : '';
+        try { localStorage.setItem('nfs3.lapsTrack', want); localStorage.setItem('nfs3.lapsDir', dir); localStorage.setItem('nfs3.lapsKind', kind); } catch {}
         sel.value = want; for (const b of $('laps-dir').children) b.classList.toggle('on', b.dataset.d === dir);
+        for (const b of $('laps-kind').children) b.classList.toggle('on', b.dataset.k === kind);
+        $('rec-tabs')?.querySelector('[data-t="laps"]')?.click();
         draw(); location.hash = 'records';
       };
       return li;
