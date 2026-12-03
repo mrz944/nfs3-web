@@ -292,10 +292,14 @@ export function setupRoom(d) {
   function chatLine(line) {
     const t = new Date(line.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     if (line.sys) return el('div', { className: 'cl sys' }, el('time', { textContent: t }), line.text);
-    if (muted.has(line.n)) return el('div', { className: 'cl sys' }, el('time', { textContent: t }), `${line.n}: (muted)`);
+    const toggle = () => { if (muted.has(line.n)) muted.delete(line.n); else muted.add(line.n); try { localStorage.setItem('nfs3.muted', JSON.stringify([...muted])); } catch {} drawChat(); };
+    if (muted.has(line.n)) {                       // the name stays a way back: click to unmute
+      const who = el('b', { textContent: line.n, title: 'Muted: click to unmute' }); who.onclick = toggle;
+      return el('div', { className: 'cl sys' }, el('time', { textContent: t }), who, ': (muted)');
+    }
     const me = line.id === net.id, mention = !me && d.myName() && line.text.toLowerCase().includes(d.myName().toLowerCase());
     const who = el('b', { textContent: line.n, title: me ? '' : 'Click to mute or unmute' });
-    if (!me) who.onclick = () => { if (muted.has(line.n)) muted.delete(line.n); else muted.add(line.n); try { localStorage.setItem('nfs3.muted', JSON.stringify([...muted])); } catch {} drawChat(); };
+    if (!me) who.onclick = toggle;
     return el('div', { className: `cl${me ? ' me' : ''}${mention ? ' mention' : ''}` }, el('time', { textContent: t }), who, ' ', line.text);
   }
   // the last race's results, as a player's game reported them (lobby.mjs raceResults; times in 1/64 s)
