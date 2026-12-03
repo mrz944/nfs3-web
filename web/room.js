@@ -370,6 +370,8 @@ export function setupRoom(d) {
   setInterval(() => { const h = d.gameReady(); if (h !== had) { had = h; loadCars(); drawBar(); } }, 2000);
   // Mods switched in Options: the room hears it (Ready may not stand with it)
   document.addEventListener('nfs3-mods', () => { loadCars(); drawBar(); });
+  // the chat over the game is there as soon as the game runs online, not only once a line comes in
+  net.addEventListener('status', () => { if (!ov && net.id && d.gameRunning()) overlayBox(); });
 
   // ---- the chat over the running game: new lines for 8 s; ` or the button opens the input
   let ov = null;

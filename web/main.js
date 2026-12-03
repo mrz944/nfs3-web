@@ -1292,6 +1292,7 @@ function waitForPad() {
 // The loading cover stays over it, saying what's happening, until the race is on.
 let autoPlan = null, autoHold = false, autoState = 0, autoGoAt = 0, gameMod = null;
 let parkOnStart = false;                    // the room called the race off while the game was loading
+let chatOverlayOn = () => {};               // the room's chat over the game (room.js), from the start
 const AUTO = { OFF: 0, MENUS: 1, CREATED: 2, JOINED: 3, READY: 4, RACING: 5, LOBBY: 6, RESULTS: 7, FAILED: 9 };
 
 // After an online race the game stays loaded, behind the room (docs/web-lobby-plan.md, section 5):
@@ -1311,6 +1312,7 @@ function park(on) {
   $('hint').hidden = true; $('netbadge').hidden = on;
   if (on) { $('loading').hidden = true; showScreen('online'); scrollTo({ top: 0 }); }
   if (net.id) net.setState(on ? 'lobby' : 'game');
+  if (!on) chatOverlayOn();
   onParked();
 }
 function autoBegin(mod) {
@@ -1413,7 +1415,7 @@ async function start() {
   });
   log('runtime ready, game thread running');
   mark('wasm');
-  if (net.id) { mod.ccall('rt_net_set_node', null, ['string'], [net.id]); net.attach(mod); net.setState('game'); showNetBadge(); }
+  if (net.id) { mod.ccall('rt_net_set_node', null, ['string'], [net.id]); net.attach(mod); net.setState('game'); showNetBadge(); chatOverlayOn(); }
   gameMod = mod;
   if (autoPlan) autoBegin(mod);
   startPerfLog(mod);
@@ -1824,6 +1826,7 @@ function setupOnline() {
   // game, so it isn't in the list the others join from
   net.addEventListener('launch-other', () => { if (parked && gameMod?._rt_auto_leave) { gameMod.ccall('rt_auto_leave', null, [], []); log('auto: not in this race, leaving the last one\'s game'); } });
   net.addEventListener('lobby', autoCheckGo);
+  chatOverlayOn = room.overlayOn;
   // The room called this player's race off before it got going (lobby.mjs gameState: its host
   // left, too few players, or no race in 2 minutes): the game goes back behind the room. A player
   // whose automatic start got stuck, carrying on in the game's own menus, is left alone.
