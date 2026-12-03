@@ -198,21 +198,30 @@ function launch(room) {
   const host = pickHost(room, seats);
   room.launch = { id: `${Date.now().toString(36)}${(++launches).toString(36)}`, host, seats, race: { ...room.race }, at: Date.now() };
   room.phase = 'launch';
+  // the autopilot's word from the race before doesn't count for this one (racing, ready)
+  for (const id of seats) { const c = room.members.get(id); if (c?.auto) { c.auto = 0; toRoom(room, { t: 'me', id, ...memberView(c) }); } }
   const name = room.members.get(host)?.name || 'someone';
   say(room, `The race is on: ${name} hosts, ${seats.length} players.`);
   sendPhase(room);
-  // nobody got into the game: back to waiting
+  // the race never got going: back to waiting
   clearTimeout(room.timer);
   room.timer = setTimeout(() => { if (room.phase === 'launch') raceOver(room, 'The race didn\'t start.'); }, 120e3);
   room.timer.unref?.();
   room.onLaunch?.(room);
 }
-// a member's game started or stopped (relay.mjs 'state')
+// A member's game started or stopped (relay.mjs 'state'), its autopilot moved on (relay.mjs
+// 'auto'), or a member left. A game that started has only loaded: the race is on once a player's
+// autopilot says its race is loaded (runtime/autopilot.c AUTO_RACING). Until then the launch can
+// fail: its host gone, fewer than 2 players left, or 2 minutes without a race (the timer in
+// launch()). Then everyone in it is back in the room, not ready.
+export const AUTO_RACING = 5;
 export function gameState(room) {
-  const seats = room.launch?.seats || [];
-  const inGame = seats.filter((id) => room.members.get(id)?.state === 'game');
-  if (room.phase === 'launch' && inGame.length) { room.phase = 'racing'; clearTimeout(room.timer); sendPhase(room); }
-  else if (room.phase === 'racing' && !inGame.length) raceOver(room, 'Race over: back in the room.');
+  const l = room.launch, seats = l?.seats || [];
+  if (room.phase === 'launch') {
+    if (!room.members.has(l.host)) return raceOver(room, 'The race is off: its host left.');
+    if (seats.length < 2) return raceOver(room, 'The race is off: fewer than 2 players are left in it.');
+    if (seats.some((id) => room.members.get(id)?.auto === AUTO_RACING)) { room.phase = 'racing'; clearTimeout(room.timer); sendPhase(room); }
+  } else if (room.phase === 'racing' && !seats.some((id) => room.members.get(id)?.state === 'game')) raceOver(room, 'Race over: back in the room.');
 }
 function raceOver(room, text) {
   clearTimeout(room.timer);

@@ -151,6 +151,7 @@ static void report(int s) {
 static char race_spec[256];
 static char game_name[24];                        /* "game=": the name the host's game gets, the one a client joins */
 static char hosted_name[24];                      /* the name of the game this game last created */
+static char joined_name[24];                      /* and of the one it last joined */
 static void spec_game(void) {
     game_name[0] = 0;
     const char *g = strstr(race_spec, "game=");
@@ -360,6 +361,7 @@ static uint32_t step(CPU *c, uint32_t menu) {
         }
         if (tries++ >= 3) { rt_log("auto: couldn't join"); report(AUTO_FAILED); role = -1; return 0; }
         uint32_t ok = gcall(c, 0x49e800u, e + 0x2c, 0, 0, 0);
+        if (ok) snprintf(joined_name, sizeof joined_name, "%s", game_name);
         rt_log("auto: client: join \"%.20s\" (%d listed) -> %u", (char *)(G + e), n, ok);
         next_try = t + 3000;
         return ok ? to_menu("mainmult") : 0;
@@ -374,6 +376,14 @@ static uint32_t step(CPU *c, uint32_t menu) {
         next_try = t + 2000;
         /* what the lobby's Back does once its "leave?" box says Ok (0x4400d0, 0x43fcb0): code 4, back to the IPX screen */
         rt_log("auto: leave my old game (%s)", role == 3 ? "not in the next race" : role == 2 ? "another player hosts" : renamed ? "the next race's game has its own name" : "more players");
+        return 4;
+    }
+    /* another's lobby, from a race the room called off: the next race's game has another name;
+     * or the page says this player isn't in the next race. Leave it the same way (code 4). */
+    if (lobby && !RD16(0x7a22dau) && (role == 3 || (role == 2 && game_name[0] && strcmp(joined_name, game_name)))) {
+        if (tries++ >= 3) { rt_log("auto: couldn't leave the old game"); report(AUTO_FAILED); role = -1; return 0; }
+        next_try = t + 2000;
+        rt_log("auto: leave the game I joined (%s)", role == 3 ? "not in the next race" : "the next race's game has its own name");
         return 4;
     }
     if (lobby && role == 2) {                       /* client: ready */

@@ -347,6 +347,7 @@ class Client {
       if (!Number.isInteger(st) || st < 0 || st > 9 || st === this.auto) return;
       this.auto = st;
       for (const c of this.room.members.values()) if (c !== this) c.json({ t: 'auto', id: this.id, state: st });
+      if (this.room.phase === 'launch') gameState(this.room);
     } else if (m.t === 'results' && this.id) {
       raceResults(this.room, this, m);
     } else if (m.t === 'chat' && this.id) {

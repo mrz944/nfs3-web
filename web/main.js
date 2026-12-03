@@ -1291,6 +1291,7 @@ function waitForPad() {
 // Players, Network IPX, create or join the host's game, the room's race settings, Ready, Start.
 // The loading cover stays over it, saying what's happening, until the race is on.
 let autoPlan = null, autoHold = false, autoState = 0, autoGoAt = 0, gameMod = null;
+let parkOnStart = false;                    // the room called the race off while the game was loading
 const AUTO = { OFF: 0, MENUS: 1, CREATED: 2, JOINED: 3, READY: 4, RACING: 5, LOBBY: 6, RESULTS: 7, FAILED: 9 };
 
 // After an online race the game stays loaded, behind the room (docs/web-lobby-plan.md, section 5):
@@ -1423,6 +1424,7 @@ async function start() {
   $('log').classList.add('overlay'); document.body.appendChild($('log'));
   $('log').hidden = !keepLog;
   gameStarted = true;
+  if (parkOnStart) { parkOnStart = false; park(true); }
   $('setup-wrap').hidden = true; $('bg').hidden = true;
   $('screen').style.display = 'block';
   $('hint').hidden = false;
@@ -1822,6 +1824,17 @@ function setupOnline() {
   // game, so it isn't in the list the others join from
   net.addEventListener('launch-other', () => { if (parked && gameMod?._rt_auto_leave) { gameMod.ccall('rt_auto_leave', null, [], []); log('auto: not in this race, leaving the last one\'s game'); } });
   net.addEventListener('lobby', autoCheckGo);
+  // The room called this player's race off before it got going (lobby.mjs gameState: its host
+  // left, too few players, or no race in 2 minutes): the game goes back behind the room. A player
+  // whose automatic start got stuck, carrying on in the game's own menus, is left alone.
+  net.addEventListener('lobby', () => {
+    if (!autoPlan || net.lobby?.launch?.id === autoPlan.launch) return;
+    if ([AUTO.RACING, AUTO.RESULTS, AUTO.LOBBY, AUTO.FAILED].includes(autoState)) return;
+    log('online: the race is off, back to the room');
+    autoPlan = null; autoHold = false;
+    if (gameMod?._rt_auto_stop) gameMod.ccall('rt_auto_stop', null, [], []);
+    if (gameStarted) park(true); else parkOnStart = true;
+  });
 
   // this browser's Mods setting (no game files yet: off)
   const modsHere = () => (async () => (await moddedPaths(await gameDir())).size > 0)().catch(() => false);
