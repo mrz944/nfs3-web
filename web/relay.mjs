@@ -210,6 +210,7 @@ class Client {
   }
   enter(room, name) {
     this.room = room; this.name = this.playerName || cleanName(name) || 'Player'; this.id = newId(room); this.state = 'lobby';
+    this.ready = false; this.auto = 0;        // a new room (also on this socket after another one): Ready again there
     this.token = randomBytes(12).toString('hex'); tokens.set(this.token, this);
     const peers = [...room.members.values()].map((c) => ({ id: c.id, name: c.name, state: c.state, cc: c.cc }));
     room.members.set(this.id, this);
