@@ -534,6 +534,17 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
         if (e) { double b = atof(e); const char *c = strchr(e, ':'); if (b <= 0) pace_on = 0; else { pace_buf = b / 1000; if (c) pace_standin = atof(c + 1) / 1000; } }
         if (pace_on) rt_log("net: steady beat on, %.0f ms in hand, stand-ins for up to %.0f ms", pace_buf * 1000, pace_standin * 1000);
     }
+    if (len >= 8 && p[4] == 0xEA && (!memcmp(p + 5, "bye", 3) || !memcmp(p + 5, "add", 3))) {
+        /* the player whose numbers we translate leaves or joins again (two players: the host
+         * translates the client's too): its numbers start afresh, as in pace_out */
+        pthread_mutex_lock(&pq_mu);
+        if (tr_on && !memcmp(src, tr_src, 6)) {
+            rt_log("net: steady beat: the other game %s, its numbers afresh", p[5] == 'b' ? "leaves" : "joins again");
+            tr_on = 0; pace_reset();
+        }
+        pthread_mutex_unlock(&pq_mu);
+        return 0;
+    }
     if (!pace_on || !sync_enabled() || len > MAXPKT + 4 || !is_dat(p + 4, len - 4) || p[9] == 0 || !memcmp(src, self_node, 6)) return 0;
     /* only the host's stream, from its first bundle on (so never on the host itself, and never
      * another player's own numbered messages), and between races the host whose numbers the
@@ -584,6 +595,17 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
 }
 /* a packet out to the host: the game's ack names our number; the host wants its own */
 static void pace_out(const uint8_t *dst, uint8_t *d, int n) {
+    /* this game leaves its game ("bye") or joins one ("add"): a new connection, whose numbers the
+     * host starts afresh. Kept translating, they could follow on from the race before's and get
+     * our numbers, which the game takes for ones it already had (the online room's next race:
+     * a client that left and joined again never got into the host's lobby). */
+    if (n >= 4 && d[0] == 0xEA && (!memcmp(d + 1, "bye", 3) || !memcmp(d + 1, "add", 3))) {
+        pthread_mutex_lock(&pq_mu);
+        if (tr_on || pq_on) rt_log("net: steady beat: this game %s, the host's numbers afresh", d[1] == 'b' ? "leaves its game" : "joins a game");
+        tr_on = 0; pace_reset();
+        pthread_mutex_unlock(&pq_mu);
+        return;
+    }
     if (!tr_on || memcmp(dst, tr_src, 6) || !is_dat(d, n)) return;
     uint8_t ack = pq_vmap[SEQ(d[7])];                /* what the game means, in the host's numbers */
     pthread_mutex_lock(&pq_mu);
