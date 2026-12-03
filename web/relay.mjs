@@ -239,11 +239,12 @@ class Client {
       this.enter(room, m.name);
       if (room.listed) for (const f of onRoom) try { f(roomInfo(room)); } catch {}
     } else if (m.t === 'quick' && !this.id) {
-      // open to us: listed, no password, same game build, room left, not racing, nobody with the
-      // other Mods setting, and not one we were removed from
+      // open to us: listed, no password, same game build, room left, not racing (nor anyone in it
+      // playing from the game's own menus), our Mods setting, and not one we were removed from
       const b = build(m.build), mods = !!m.mods, now = Date.now();
       const open = (r) => r.listed && !r.pass && (!r.build || !b || r.build === b) && r.members.size < r.max
         && (r.phase === 'waiting' || r.phase === 'countdown') && !(r.kicked.get(this.p || this.label) > now)
+        && ![...r.members.values()].some((c) => c.state === 'game')
         && [...r.members.values()].every((c) => c.mods == null || !!c.mods === mods);
       const room = [...rooms.values()].filter(open).sort((x, y) => y.members.size - x.members.size || x.created - y.created)[0];
       this.mods = mods;
