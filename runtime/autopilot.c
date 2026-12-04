@@ -223,7 +223,8 @@ static void apply_me(CPU *c) {
 /* The race's results, for the page (Module.onRaceResults) and the log: each player's car, from
  * the car table (0x5efac8): +0x2bc 2 this machine's player, 1 another player, 0 none or the
  * computer; +0x1f0 its slot, +0x2c4 3 finished (4: out, busted in Hot Pursuit), +0x204 laps done,
- * +0x240 the lap times (1/64 s), +0x228 the race clock at the finish, +0x224 how far it got. The
+ * +0x240 the lap times (1/64 s; for a car the game finished, its estimate for every lap),
+ * +0x228 the race clock at its last progress (or the finish), +0x224 how far it got. The
  * game keeps no place: its results screen sorts the cars when it draws, so the places here are the
  * same sort, among the players: finished first by finish time, then by laps and distance. Every
  * game in the race has the same cars (lockstep), so every page gets the same results. Names:
@@ -240,7 +241,11 @@ static void results(void) {
         int slot = (int)RD32(p + 0x1f0), laps = (int)RD32(p + 0x204), st = (int)RD32(p + 0x2c4);
         r[n].slot = slot; r[n].done = st == 3 ? 1 : st == 4 ? -1 : 0; r[n].laps = laps; r[n].dist = RD32(p + 0x224);
         r[n].time = 0; r[n].best = 0;
-        for (int i = 0; i < laps && i < 8; i++) { uint32_t lt = RD32(p + 0x240 + 4u * (uint32_t)i); r[n].time += lt; if (lt && (!r[n].best || lt < r[n].best)) r[n].best = lt; }
+        /* a car still racing when the players are all in is finished by the game (0x4ce7a3): it
+         * estimates the car's time from how far it got (0x4ce5a0) and fills in the laps it hadn't
+         * driven, but +0x204 keeps the laps it had. So a finished car's time is all the race's laps. */
+        int timed = st == 3 ? (int)race_laps : laps;
+        for (int i = 0; i < timed && i < 8; i++) { uint32_t lt = RD32(p + 0x240 + 4u * (uint32_t)i); r[n].time += lt; if (lt && (!r[n].best || lt < r[n].best)) r[n].best = lt; }
         uint32_t code = RD32(p + 0x1e4); memcpy(r[n].car, &code, 4); r[n].car[4] = 0;
         for (int i = 0; i < 4; i++) if (r[n].car[i] < 33 || r[n].car[i] > 126 || r[n].car[i] == '"' || r[n].car[i] == '\\') r[n].car[i] = '?';
         r[n].name[0] = 0;
