@@ -2009,7 +2009,7 @@ let gameHere = false;          // the game files are in this browser (refresh() 
 const races = raceTracker();      // each lap's race, for its replay (replay-watch.js)
 function reportLap(track, flags, code, lap, laps, ticks) {
   const car = String.fromCharCode(code & 255, (code >>> 8) & 255, (code >>> 16) & 255, code >>> 24).replace(/\0[^]*$/, '').toLowerCase();
-  const f = (flags & 0x9f) | (modsOn ? 64 : 0);
+  const f = (flags & 0xbf) | (modsOn ? 64 : 0);   // the runtime's flags but mods (64): the page knows that one
   log(`lap ${lap}/${laps}: ${lapTime(ticks)} on ${trackName(track)}${flags & 1 ? ' backward' : ''} in the ${carName(car)}${f & 192 ? ` (${[f & 128 && 'cheat code', f & 64 && 'mods'].filter(Boolean).join(' and ')} on: for the cheats & mods boards)` : ''}`);
   const n = cleanName($('pname')?.value).trim();
   if (!n) return;
