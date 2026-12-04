@@ -65,10 +65,10 @@ const types = {
 };
 
 // client logs: the page POSTs its log to /__log (see main.js); kept in build/clientlogs/.
-// Bounded: 20 MiB per session, 2 GiB in all (new sessions are dropped past that), and at
+// Bounded: 20 MiB per session, 8 GiB in all (new sessions are dropped past that), and at
 // most 30 new sessions per address per hour.
 const logDir = join(data, 'clientlogs');
-const LOG_CAP = 20 << 20, LOG_TOTAL = 2 ** 31, LOG_NEW_PER_HOUR = 30;
+const LOG_CAP = 20 << 20, LOG_TOTAL = 2 ** 33, LOG_NEW_PER_HOUR = 30;
 let logBytes = 0;
 try { for (const f of readdirSync(logDir)) logBytes += statSync(join(logDir, f)).size; } catch {}
 const newLogs = new Map();                                  // address -> [count, hour]
