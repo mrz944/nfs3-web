@@ -1290,7 +1290,7 @@ function waitForPad() {
 // When the room's countdown ends, the game walks its own menus (runtime/autopilot.c): Connect
 // Players, Network IPX, create or join the host's game, the room's race settings, Ready, Start.
 // The loading cover stays over it, saying what's happening, until the race is on.
-let autoPlan = null, autoHold = false, autoState = 0, autoGoAt = 0, gameMod = null;
+let autoPlan = null, autoHold = false, autoState = 0, autoGoAt = 0, autoGoPlayers = 0, gameMod = null;
 let autoRuns = 0;                           // each start's own number (autoPlan.run): the game's reports carry it
 let parkOnStart = false;                    // the room called the race off while the game was loading
 let chatOverlayOn = () => {};               // the room's chat over the game (room.js), from the start
@@ -1328,7 +1328,7 @@ function park(on) {
 }
 function autoBegin(mod) {
   if (!autoPlan || !mod?._rt_auto_start) { if (autoPlan) log('auto: this game build has no autopilot'); autoPlan = null; return; }
-  autoHold = true; autoGoAt = 0; autoState = AUTO.OFF;            // (not the last race's results any more)
+  autoHold = true; autoGoAt = 0; autoGoPlayers = 0; autoState = AUTO.OFF;            // (not the last race's results any more)
   mod.ccall('rt_auto_start', null, ['number', 'number', 'string', 'number'], [autoPlan.role, autoPlan.seats, autoPlan.race, autoPlan.run]);
   log(`auto: ${autoPlan.role === 1 ? 'hosting' : 'joining'} the room's race (${autoPlan.seats} players, ${autoPlan.race})`);
 }
@@ -1354,16 +1354,19 @@ function autoChanged(s) {
   if (s === AUTO.CREATED) autoGoAt = performance.now() + 45000;   // without everyone ready in 45 s, start with who is
   autoCheckGo();
 }
-// the host starts once every other player's game says Ready (2.5 s later: the game's own lobby
-// needs a moment to see it), or after the 45 s wait
+// The page knows which players are ready. The host's game checks its own slot count
+// and ready flags every lobby tick, including when a guest's IPX packets arrive later.
 function autoCheckGo() {
-  if (autoPlan?.role !== 1 || autoState !== AUTO.CREATED || !gameMod) return;
-  const l = net.lobby, others = (l?.launch?.seats || []).filter((id) => id !== net.id && net.peers.has(id));
+  const l = net.lobby;
+  if (autoPlan?.role !== 1 || autoState !== AUTO.CREATED || !gameMod || l?.launch?.id !== autoPlan.launch) return;
+  const others = l.launch.seats.filter((id) => id !== net.id && net.peers.has(id));   // (a player who left: not waited for)
   const allReady = others.length > 0 && others.every((id) => l.members[id]?.auto === AUTO.READY);
-  if (allReady || (autoGoAt && performance.now() > autoGoAt)) {
-    autoState = -1;                                                 // once
-    const plan = autoPlan;                                          // (not if the race is off by then)
-    setTimeout(() => { if (autoPlan !== plan) return; gameMod.ccall('rt_auto_go', null, [], []); log('auto: go'); }, allReady ? 2500 : 0);
+  const timedOut = autoGoAt && performance.now() >= autoGoAt;
+  const players = timedOut ? 2 : allReady ? others.length + 1 : 0;
+  if (players && players !== autoGoPlayers) {
+    autoGoPlayers = players;
+    gameMod.ccall('rt_auto_go', null, ['number'], [players]);
+    log('auto: go', players);
   }
 }
 setInterval(autoCheckGo, 2000);
