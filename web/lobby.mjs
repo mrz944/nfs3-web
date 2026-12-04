@@ -275,7 +275,11 @@ export function raceResults(room, c, m) {
   if (!players.length) return;
   const fin = (ps) => ps.filter((p) => p.done === 1).length;
   if (room.results?.launch === l.id && fin(room.results.players) >= fin(players)) return;
+  // a late report from the race before doesn't replace a newer race's results (it may still
+  // replace those of the race before it: they stay up until the new race has its own)
+  if (room.results && room.results.launch !== l.id && (room.resultsFrom || 0) > (l.at || 0)) return;
   const r = l.race || {};
+  room.resultsFrom = l.at || 0;
   room.results = { launch: l.id, race: { type: r.type, track: r.track, laps: r.laps, dir: r.dir, mirror: r.mirror, night: r.night, weather: r.weather }, players, at: Date.now() };
   toRoom(room, { t: 'results', results: room.results });
 }

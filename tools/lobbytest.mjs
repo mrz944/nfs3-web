@@ -372,6 +372,67 @@ await test('a racer still in the race keeps it going; one whose word comes late 
   LOBBY.lateMs = 60e3;
 });
 
+await test('results keep the order of the races: a late report from the race before never replaces a newer one', async (mk) => {
+  const [a, b] = [await mk('Anna'), await mk('Bert')];
+  const report = (p, launch, finished) => p.send({ t: 'results', launch, players: [
+    { name: 'Anna', car: 'merc', done: finished > 0 ? 1 : 0, laps: 2, time: 9000, best: 4400 },
+    { name: 'Bert', car: 'merc', done: finished > 1 ? 1 : 0, laps: 2, time: 9500, best: 4600 }] });
+  const shown = async (p) => { await sleep(200); return p.got.filter((m) => m.t === 'results').at(-1)?.results; };
+  // a race, run to its end
+  async function race(first) {
+    const l = first ? await launched([a, b]) : await (async () => {
+      for (const p of [a, b]) { p.since(); p.send({ t: 'me', ready: true }); }
+      await phase(a, 'countdown'); a.send({ t: 'go' });
+      return (await phase(a, 'launch', 6000)).launch;
+    })();
+    const host = l.host === a.id ? a : b;
+    for (const p of [a, b]) { p.send({ t: 'state', state: 'game' }); p.send({ t: 'auto', state: AUTO_RACING, launch: l.id }); }
+    await phase(host, 'racing');
+    for (const p of [a, b]) p.send({ t: 'state', state: 'lobby' });
+    await phase(host, 'waiting', 3000);
+    return l;
+  }
+  const one = await race(true);
+  report(a, one.id, 2);
+  check((await shown(b))?.launch === one.id, 'first race results');
+  // the next race: launched, its results first, then a late one from the race before
+  for (const p of [a, b]) { p.since(); p.send({ t: 'me', ready: true }); }
+  await phase(a, 'countdown'); a.send({ t: 'go' });
+  const two = (await phase(a, 'launch', 6000)).launch;
+  report(a, two.id, 1);
+  check((await shown(b))?.launch === two.id, 'newer race results');
+  b.since(); report(b, one.id, 2);
+  const r1 = await shown(b);
+  check(!r1 || r1.launch === two.id, `a late report rolled the board back to ${r1?.launch}`);
+  // the same race, more finished: it replaces; less finished: it doesn't
+  b.since(); report(b, two.id, 2);
+  const r2 = await shown(b);
+  check(r2?.launch === two.id && r2.players.filter((p) => p.done === 1).length === 2, 'a fuller report of the same race');
+  b.since(); report(a, two.id, 1);
+  check(!(await shown(b)), 'a thinner report of the same race replaced it');
+  // the other order: race three ends without a report, race four starts, then three's comes in
+  // late, while four has none yet: it shows; four's then replaces it
+  const run = async (l) => {
+    const host = l.host === a.id ? a : b;
+    for (const p of [a, b]) { p.send({ t: 'state', state: 'game' }); p.send({ t: 'auto', state: AUTO_RACING, launch: l.id }); }
+    await phase(host, 'racing');
+    for (const p of [a, b]) p.send({ t: 'state', state: 'lobby' });
+    await phase(host, 'waiting', 3000);
+  };
+  const next = async () => {
+    for (const p of [a, b]) { p.since(); p.send({ t: 'me', ready: true }); }
+    await phase(a, 'countdown'); a.send({ t: 'go' });
+    return (await phase(a, 'launch', 6000)).launch;
+  };
+  await run(two);
+  const three = await next(); await run(three);
+  const four = await next();
+  b.since(); report(a, three.id, 2);
+  check((await shown(b))?.launch === three.id, 'the race before, late, before the new one has results');
+  b.since(); report(b, four.id, 1);
+  check((await shown(b))?.launch === four.id, 'the new race then replaces it');
+});
+
 server.close();
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
