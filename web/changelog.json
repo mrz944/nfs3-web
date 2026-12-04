@@ -2,6 +2,14 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-04", "items": [
+      ["new", "Online rooms are the race's lobby now: the room's owner sets the track, laps, direction, night and weather, each player picks a car, gearbox and colour and presses Ready, and after a countdown every game starts the race by itself, without anyone going through the game's menus. Hot Pursuit works too."],
+      ["new", "After a race you're back in the room with its results, and the next race starts in the same game, without reloading the page."],
+      ["new", "Race Online → Quick Race takes you to the fullest room waiting for players, or opens one with your last race settings. The room list shows each room's race and who's ready, and while you wait alone the page can tell you when someone joins."],
+      ["new", "Chat in the room, and over the game from the start of the race."],
+      ["improved", "A new start page, laid out like the game's menu: Play, Race Online, Lap Records, Options and About, one screen at a time, with a bottom bar on phones. Your name sits in the header, and Lap Records has a Most Active tab."],
+      ["improved", "Online: two-player races get the steadier timing that bigger races already had."]
+    ] },
     { "date": "2026-12-02", "items": [
       ["new", "Game Settings → Smarter automatic gearbox (off by default): with Automatic transmission, it takes the gear that pulls hardest at your speed. It shifts up later, skips a gear that pulls less than the one above, and shifts down as soon as a lower gear pulls harder. A Ferrari 355 gets to 110 km/h in 6.1 s instead of 6.5 s. Laps with it are tagged AT."],
       ["new", "Game Settings → Speedrun tuning (off by default): every car tuned as NFS3 speedrunners do (engine, steering, suspension, aerodynamics and tyres +100%, brake balance and gear ratios -100%), with their exceptions for some tracks, rain and GOFAST. Your own Car Tuning stays saved. Both settings come from Ewil's NFS3 guides on speedrun.com."],
