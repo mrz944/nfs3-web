@@ -1301,8 +1301,18 @@ const AUTO = { OFF: 0, MENUS: 1, CREATED: 2, JOINED: 3, READY: 4, RACING: 5, LOB
 // in front with the results, the game gets no keys, controller or sound, and the relay hears that
 // this player is back in the room. The next race starts in the same game, without a reload.
 let parked = false, gameGain = null, releaseKeys = null, parkTimer = 0, onParked = () => {};
+// Out of the room (removed by its owner, or the place in it lost for good) with a game that was
+// starting for it or waiting behind it: that game had the room's network address, so it goes, as
+// on Leave Room, and what happened is said after the reload. One racing goes once its race is over.
+let dropLater = null;
+function dropGame(why, keepHash) {
+  try { sessionStorage.setItem('nfs3.notice', why); } catch {}
+  if (!keepHash) history.replaceState(null, '', location.pathname + location.search + '#online');
+  log('online: out of the room, its game goes too:', why); backToPage();
+}
 function park(on) {
   clearTimeout(parkTimer);
+  if (on && dropLater && !gameDead) { dropGame(...dropLater); return; }
   if (parked === on || !gameStarted || gameDead) return;
   parked = on;
   log(on ? 'online: the race is over, the game waits behind the room' : 'online: the game is in front again');
@@ -1318,7 +1328,7 @@ function park(on) {
 }
 function autoBegin(mod) {
   if (!autoPlan || !mod?._rt_auto_start) { if (autoPlan) log('auto: this game build has no autopilot'); autoPlan = null; return; }
-  autoHold = true; autoGoAt = 0;
+  autoHold = true; autoGoAt = 0; autoState = AUTO.OFF;            // (not the last race's results any more)
   mod.ccall('rt_auto_start', null, ['number', 'number', 'string', 'number'], [autoPlan.role, autoPlan.seats, autoPlan.race, autoPlan.run]);
   log(`auto: ${autoPlan.role === 1 ? 'hosting' : 'joining'} the room's race (${autoPlan.seats} players, ${autoPlan.race})`);
 }
@@ -1431,7 +1441,6 @@ async function start() {
   $('log').classList.add('overlay'); document.body.appendChild($('log'));
   $('log').hidden = !keepLog;
   gameStarted = true;
-  if (parkOnStart) { parkOnStart = false; park(true); }
   $('setup-wrap').hidden = true; $('bg').hidden = true;
   $('screen').style.display = 'block';
   $('hint').hidden = false;
@@ -1484,6 +1493,8 @@ async function start() {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+  // the room called the race off while the game loaded: it waits behind the room, which is usable
+  if (parkOnStart) { parkOnStart = false; park(true); }
 }
 
 // This browser's graphics and device, logged once at start (and sent with the start event),
@@ -1812,6 +1823,7 @@ function setupOnline() {
       `aicar=${pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
       `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
     const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`];
+    parkOnStart = false;                                            // a new race while the game loads: it's for this one
     autoPlan = {
       role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id, run: ++autoRuns,
       // game=: the host's game is named after this race, and the others join only that one
@@ -1833,27 +1845,32 @@ function setupOnline() {
   net.addEventListener('lobby', autoCheckGo);
   chatOverlayOn = room.overlayOn;
   // The room called this player's race off before it got going (lobby.mjs gameState: its host
-  // left, too few players, or no race in 2 minutes): the game goes back behind the room. A player
-  // whose automatic start got stuck, carrying on in the game's own menus, is left alone.
+  // left, too few players, or no race in 2 minutes): the game goes back behind the room (still
+  // loading: once it has loaded). A guest whose game is in the race already, in a race the host's
+  // game never got to, can't be taken out of it: that game goes, and the page comes back to the
+  // room. A player whose automatic start got stuck, carrying on in the game's own menus, is left
+  // alone.
+  const preRace = () => autoState !== AUTO.RACING && autoState !== AUTO.RESULTS && autoState !== AUTO.LOBBY && autoState !== AUTO.FAILED;
   net.addEventListener('lobby', () => {
     if (!autoPlan || net.lobby?.launch?.id === autoPlan.launch) return;
-    if ([AUTO.RACING, AUTO.RESULTS, AUTO.LOBBY, AUTO.FAILED].includes(autoState)) return;
+    if (autoState === AUTO.RACING && net.id) { dropGame('The race was called off: back in the room.', true); return; }
+    if (!preRace()) return;
     log('online: the race is off, back to the room');
-    autoPlan = null; autoHold = false;
+    autoPlan = null; autoHold = false; autoState = AUTO.OFF; autoGoAt = 0;
     if (gameMod?._rt_auto_stop) gameMod.ccall('rt_auto_stop', null, [], []);
     if (gameStarted) park(true); else parkOnStart = true;
   });
-  // Out of the room while the game waits behind it (removed by the owner, or the place in the room
-  // gone): the game was this room's, with its network address, so it goes too, as on Leave Room.
-  // What happened is said again after the reload.
-  const dropParked = (why, keepHash) => {
-    if (!parked) return;
-    try { sessionStorage.setItem('nfs3.notice', why); } catch {}
-    if (!keepHash) history.replaceState(null, '', location.pathname + location.search + '#online');
-    log('online: out of the room, the waiting game goes too'); backToPage();
+  // Out of the room (removed by the owner, or the place in it gone for good: a short drop resumes)
+  // while the game loads for the room's race, starts it, or waits behind the room: the game goes
+  // (dropGame). One in the race goes once it's over; one the player started from the game's own
+  // menus stays.
+  const outOfRoom = (why, keepHash) => {
+    if (gameDead) return;
+    if (parked || (autoPlan && preRace())) dropGame(why, keepHash);
+    else if (autoPlan && autoState === AUTO.RACING) { dropLater = [why, keepHash]; log('online: out of the room; the game goes after this race'); }
   };
-  net.addEventListener('kicked', () => dropParked('The room\'s owner removed you from the room.'));
-  net.addEventListener('disconnected', () => dropParked('The connection to the room was lost.', true));
+  net.addEventListener('kicked', () => outOfRoom('The room\'s owner removed you from the room.'));
+  net.addEventListener('disconnected', () => outOfRoom('The connection to the room was lost.', true));
   try { const n = sessionStorage.getItem('nfs3.notice'); if (n) { sessionStorage.removeItem('nfs3.notice'); message(n); } } catch {}
 
   // this browser's Mods setting (no game files yet: off)
