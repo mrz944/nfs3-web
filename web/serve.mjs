@@ -386,7 +386,9 @@ const server = createServer((req, res) => {
 // online play: WebSocket lobby/relay at /net (see relay.mjs); rooms only for the game build the page
 // is served (relay.mjs servedBuild, the tag the page makes from it)
 function readBuild() {
-  try { const b = JSON.parse(readFileSync(join(root, 'dist', 'build-info.json'), 'utf8')); servedBuild(`${b.built || ''}:${(b.exe_sha256 || '').slice(0, 8)}`); } catch {}
+  // a manifest being written, missing or without its fields: the last good build stays (relay.mjs
+  // servedBuild checks the tag too), so a rebuild never turns players away
+  try { const b = JSON.parse(readFileSync(join(root, 'dist', 'build-info.json'), 'utf8')); if (b?.built && b?.exe_sha256) servedBuild(`${b.built}:${String(b.exe_sha256).slice(0, 8)}`); } catch {}
 }
 readBuild();
 server.on('upgrade', (req, sock) => {

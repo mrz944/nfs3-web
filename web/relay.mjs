@@ -57,9 +57,13 @@ const build = (v) => String(v ?? '').replace(/[^\w.:-]/g, '').slice(0, 80);
 // restart); with no build known (build-info.json missing or unreadable) nobody gets a room.
 let current = '';
 const replaced = new Map();                        // build -> when it was replaced
+// a build tag as the page makes it: its time, ':', the first 8 hex digits of the game's hash.
+// Anything else (a manifest missing a field gave ':') is never served.
+const BUILD_TAG = /^[\w.:-]+:[0-9a-f]{8}$/;
 export function servedBuild(b) {
   b = build(b);
-  if (!b || b === current) return;
+  if (!BUILD_TAG.test(b)) { if (b) console.log(`[relay] not a build tag, ignored: ${b}`); return; }
+  if (b === current) return;
   if (current) replaced.set(current, Date.now());
   replaced.delete(b); current = b;
   console.log(`[relay] serving build ${b}`);

@@ -276,6 +276,25 @@ await test('another game build is refused on Create, Join and Quick Race', async
   }
 });
 
+await test('a manifest without its fields is never served; a real new build is, and the old one keeps its grace', async (mk) => {
+  const tryWith = async (p, build) => {
+    p.since(); p.send({ t: 'create', room: { name: 'x', listed: false }, name: p.name, build });
+    const e = await p.wait((m) => m.t === 'error' || m.t === 'welcome');
+    if (e.t === 'welcome') { p.send({ t: 'leave' }); await sleep(100); }
+    return e.t === 'welcome' ? 'in' : e.code;
+  };
+  const p = await mk('Anna');
+  servedBuild(':'); servedBuild('2026-12-04T00:00:00Z:'); servedBuild('nohash');   // {} and broken manifests
+  check(await tryWith(p, ':') === 'version', 'a room for the build ":"');
+  check(await tryWith(p, BUILD) === 'in', 'the good build lost its rooms to a broken manifest');
+  const NEW = '2026-12-04T01:00:00Z:abcdef12';
+  servedBuild(NEW);                                               // a real rebuild
+  check(await tryWith(p, NEW) === 'in', 'the new build');
+  check(await tryWith(p, BUILD) === 'in', 'the replaced build within its grace');
+  servedBuild(BUILD);                                             // back, for the tests after
+});
+
+// net.js: a launch reaches the page once, live or from the room a reconnect brings back
 await test('a launch missed while reconnecting starts once, and one already handled does not again', async () => {
   const n = new Net(); n.send = () => {};
   const seen = [];
