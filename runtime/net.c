@@ -162,7 +162,19 @@ static double last_race_pkt;             /* a bundle or controls packet: a race 
 static uint8_t my_ctl[4];
 static double rtt_s = 0.1;               /* host: round trip to the clients (min over recent acks) */
 static double bundle_t[256];
-static struct { int have; double t; float lat; uint8_t st[CAR_BYTES]; } remote[8];
+typedef struct {
+    int have;
+    double t;
+    float lat;
+    uint32_t sent_ms;
+    uint8_t src[6], st[CAR_BYTES];
+    uint32_t correcting_car;
+    float remaining[3];
+    uint32_t traffic_car;
+    float traffic_target[3];
+    double traffic_deadline;
+} RemoteCar;
+static RemoteCar remote[8];
 static double human_seen[8];             /* host: a client's state for this car arrived (it owns it) */
 static uint8_t race_host[6]; static int race_host_known;   /* client: whose bundles we get */
 static pthread_mutex_t sync_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -272,6 +284,12 @@ static void sync_state_in(const uint8_t src[6], const uint8_t *d, int n) {
     for (int i = 0; i < cnt; i++) {
         const uint8_t *e = d + 14 + i * (1 + CAR_BYTES); int k = e[0];
         if (k > 7 || k == (am_host ? 0 : my_slot)) continue;        /* never overwrite my own car */
+        /* Unordered links may recover an old snapshot after a newer one. Keep
+         * the timestamp even after consuming it. Each sender has its own clock. */
+        if (remote[k].t && !memcmp(remote[k].src, src, 6) &&
+            (int32_t)(sent_ms - remote[k].sent_ms) <= 0) continue;
+        remote[k].sent_ms = sent_ms;
+        memcpy(remote[k].src, src, 6);
         remote[k].have = 1; remote[k].t = now; memcpy(remote[k].st, e + 1, CAR_BYTES);
         float lat = lat_of(src); remote[k].lat = lat < 0 ? lat : lat + extra;
         if (k == from && am_host) human_seen[k] = now;
@@ -286,6 +304,30 @@ int net_local_car(void) {
     if (am_host) return 0;
     return my_slot > 0 ? my_slot : -2;
 }
+static float distance_sq(const float a[3], const float b[3]) {
+    float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return x*x + y*y + z*z;
+}
+
+/* The original traffic AI recycles a car to a new stretch of road on each
+ * machine. The client can do this slightly before the host. Pulling it back
+ * to the host's old stretch for those frames makes it appear to spawn twice.
+ * A move by the host takes effect immediately; a lasting disagreement still
+ * resolves to the host. Bit 0x10 identifies road traffic (0x4288ef). */
+static int waiting_for_traffic(RemoteCar *r, uint32_t car, const float target[3],
+                               float error_sq, double now) {
+    if (am_host || !(RD8(car + 0x200u) & 0x10)) return 0;
+    const float relocate_sq = 12.0f * 12.0f;
+    if (r->traffic_car != car || error_sq < relocate_sq ||
+        distance_sq(r->traffic_target, target) >= relocate_sq) {
+        r->traffic_deadline = 0;
+    } else if (!r->traffic_deadline) {
+        r->traffic_deadline = now + 0.35;
+    }
+    r->traffic_car = car;
+    memcpy(r->traffic_target, target, sizeof r->traffic_target);
+    return now < r->traffic_deadline;
+}
 /* once a frame on the game thread: send my cars, apply the others' */
 void net_frame(void) {
     if (!sync_enabled()) return;
@@ -294,6 +336,7 @@ void net_frame(void) {
         if (now - last_race_pkt > 5.0 && (am_host || am_client)) {   /* race over: learn again next time */
             pthread_mutex_lock(&sync_mu);
             my_slot = -1; am_host = am_client = 0; race_host_known = 0; memset(human_seen, 0, sizeof human_seen);
+            memset(remote, 0, sizeof remote);
             pthread_mutex_unlock(&sync_mu);
             pace_log();
         }
@@ -329,31 +372,56 @@ void net_frame(void) {
         pthread_mutex_unlock(&sync_mu);
         if (cnt && tagged) transport_send(BCAST, pkt, o);
     }
+    /* Spread a correction over rendered frames. Applying it all on packet
+     * arrival made remote cars jerk, especially after several missed ticks. */
+    static double last_frame;
+    float frame_dt = (float)fmin(now - last_frame, 1.0 / 32);
+    last_frame = now;
+    float blend = 1.0f - exp2f(-32.0f * frame_dt);  /* half the error in one input tick */
     pthread_mutex_lock(&sync_mu);
     for (int k = 0; k < 8; k++) {
-        if (!remote[k].have || k == me) continue;
-        remote[k].have = 0;
-        if (now - remote[k].t > 0.25) continue;
-        uint32_t c = car_ptr(k); if (!c) continue;
-        float s[CAR_BYTES / 4]; memcpy(s, remote[k].st, CAR_BYTES);
-        /* it is as old as its trip here: move it ahead by that (the host always did, with the
-         * round trip to its quickest client; a client's own car runs on its newest controls) */
-        float lat = remote[k].lat;
-        if (lat < 0 && am_host) lat = (float)(rtt_s * 0.5);
-        float dt = (lat > 0 ? lat * ahead : 0) + (float)(now - remote[k].t);
-        if (dt > 0.5f) dt = 0.5f;
-        for (int j = 0; j < 3; j++) s[j] += s[3 + j] * dt;
-        /* the position error is taken out over a few updates (a visible jump otherwise): a
-         * small one by half each time; a bigger one (its player's game froze for a moment and
-         * it is somewhere else now) at most 1.5 m an update, so it slides into place over a
-         * few tenths of a second; a huge one (a reset to the track far away) at once. The rest
-         * of the state (speed, heading, spin) is set as is. */
-        float cur[3]; memcpy(cur, G + c + CAR_STATE, 12);
-        float ex = s[0] - cur[0], ey = s[1] - cur[1], ez = s[2] - cur[2], e = sqrtf(ex * ex + ey * ey + ez * ez);
-        float f = e < 4.0f ? 0.5f : e < 40.0f ? fminf(0.5f, 1.5f / e) : 1.0f;
-        if (old_rule) f = e < 4.0f ? 0.5f : 1.0f;                    /* RT_SYNC_SNAP (testing): the old rule */
-        s[0] = cur[0] + ex * f; s[1] = cur[1] + ey * f; s[2] = cur[2] + ez * f;
-        memcpy(G + c + CAR_STATE, s, CAR_BYTES);
+        RemoteCar *r = &remote[k];
+        if (k == me || (!r->have && !r->correcting_car)) continue;
+        uint32_t c = car_ptr(k);
+        if (!c || now - r->t > 0.25) { r->have = 0; r->correcting_car = 0; continue; }
+
+        float cur[3]; memcpy(cur, G + c + CAR_STATE, sizeof cur);
+        if (r->have) {
+            r->have = 0;
+            float s[CAR_BYTES / 4]; memcpy(s, r->st, sizeof s);
+            float lat = r->lat;
+            if (lat < 0 && am_host) lat = (float)(rtt_s * 0.5);
+            float dt = fminf(0.5f, (lat > 0 ? lat * ahead : 0) + (float)(now - r->t));
+            for (int j = 0; j < 3; j++) {
+                s[j] += s[3 + j] * dt;
+                r->remaining[j] = s[j] - cur[j];
+            }
+            float error_sq = distance_sq(s, cur);
+            if (!old_rule && waiting_for_traffic(r, c, s, error_sq, now)) {
+                r->correcting_car = 0;
+                continue;
+            }
+            if (error_sq >= 40.0f * 40.0f || old_rule) {  /* a respawn, or the original test mode */
+                if (old_rule && error_sq < 16)
+                    for (int j = 0; j < 3; j++) s[j] = cur[j] + 0.5f * r->remaining[j];
+                memcpy(G + c + CAR_STATE, s, sizeof s);
+                r->correcting_car = 0;
+                continue;
+            }
+            memcpy(G + c + CAR_STATE + sizeof cur, &s[3], sizeof s - sizeof cur);
+            r->correcting_car = c;
+        }
+        if (r->correcting_car != c) { r->correcting_car = 0; continue; }
+        float *left = r->remaining;
+        float distance = sqrtf(left[0]*left[0] + left[1]*left[1] + left[2]*left[2]);
+        if (distance < 0.001f) { r->correcting_car = 0; continue; }
+        float f = fminf(blend, 30.0f * frame_dt / distance);
+        for (int j = 0; j < 3; j++) {
+            float step = left[j] * f;
+            cur[j] += step;
+            left[j] -= step;
+        }
+        memcpy(G + c + CAR_STATE, cur, sizeof cur);
     }
     pthread_mutex_unlock(&sync_mu);
 }
@@ -469,24 +537,27 @@ static void *pace_main(void *unused) {
             pq_head += (now - pq[pq_rrel].arrived - pq_head) * 0.1;
             memcpy(pq_last, out, (size_t)len); pq_last_len = len; memcpy(pq_last_src, src, 6); pq_last_real = now;
             pq_rlast = pq_rrel; pstat.real++;
-        } else if (pq_last_len && now - pq_last_real < pace_standin) {
+        } else if (pq_last_len && now - pq_last_real < pace_standin &&
+                   SEQ(pq_rrel - pq_last[10] - 1) * pq_tick < pace_standin) {
             real = 0; len = pq_last_len; memcpy(out, pq_last, (size_t)len); memcpy(src, pq_last_src, 6);
             out[11] = pq_last_ack; pstat.standin++;
         } else {                               /* nothing to give: the game waits, as it always did */
             if (!pq_stalled) { pq_stalled = 1; pq_stall_t = now; pstat.stalls++; }
-            pthread_cond_wait(&pq_cv, &pq_mu);
-            if (!pq_on) continue;
-            /* go on from the first bundle that came after the stall began (the one we waited for may never come) */
-            for (int k = 0; k < 32; k++) if (pq[SEQ(pq_rrel + k)].have && pq[SEQ(pq_rrel + k)].arrived >= pq_stall_t) { pq_rrel = SEQ(pq_rrel + k); pq_t = tnow(); break; }
+            /* A later bundle may already be buffered before we start waiting.
+             * Check the queue under the same lock as the producer's signal. */
+            int k = 1;
+            while (k <= 32 && !pq[SEQ(pq_rrel + k)].have) k++;
+            if (k <= 32) pq_rrel = SEQ(pq_rrel + k);
+            else pthread_cond_wait(&pq_cv, &pq_mu);
             continue;
         }
-        if (pq_stalled) { pq_stalled = 0; pstat.stall_s += now - pq_stall_t; }
+        if (pq_stalled) { pq_stalled = 0; pstat.stall_s += now - pq_stall_t; pq_t = now; }
         renumber(out, len);
         pq_rrel = SEQ(pq_rrel + 1); clr_seen(SEQ(pq_rrel + 64));
         /* the next beat: the host's, nudged to keep about pq_buf in hand; the buffer eases off
          * again when no bundle has come late for a while */
         if (now - pq_late_t > 2.0 && pq_buf > pace_buf) pq_buf -= 0.0005;
-        double err = real ? pq_buf - pq_head : 0;                           /* in hand too little: beat slower, too much: faster */
+        double err = real ? pq_buf - pq_head : pq_buf;                    /* in hand too little: beat slower, too much: faster */
         double skew = 1.0 + (err > 0.08 ? 0.08 : err < -0.08 ? -0.08 : err);
         pq_t += pq_tick * skew;
         if (pq_t < now - 0.05) pq_t = now;     /* we overslept: no burst to make up for it */
@@ -534,7 +605,17 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
     }
     int d = (r - pq_rrel) & 0x7f; if (d >= 64) d -= 128;
     if (d < 0) {                                                             /* late: a stand-in went in its place; keep more in hand */
-        pstat.late++; pq_late_t = now; if (pq_buf < PACE_BUF_MAX) pq_buf += 0.010;
+        pstat.late++; pq_late_t = now;
+        if (pq_buf < PACE_BUF_MAX) pq_buf = fmin(PACE_BUF_MAX, pq_buf + 0.010);
+        /* Its tick already ran. A fresh confirmation supplies the controls for
+         * the next prediction and moves the bounded prediction window forward.
+         * Otherwise even a stream of real inputs can expire the 250 ms timer. */
+        unsigned advance = pq_last_len ? SEQ(r - pq_last[10]) : 0;
+        if (advance && advance < PQ / 2) {
+            memcpy(pq_last, p, (size_t)len); pq_last_len = len; pq_last_real = now;
+            if (follows(r)) pq_rlast = r;
+            pthread_cond_signal(&pq_cv);
+        }
         pthread_mutex_unlock(&pq_mu); return 1;
     }
     if (d > 32) pace_start(r, now, src);                                   /* the stream jumped: start again */
