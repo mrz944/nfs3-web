@@ -1311,7 +1311,7 @@ function dropGame(why, keepHash) {
   log('online: out of the room, its game goes too:', why); backToPage();
 }
 function park(on) {
-  clearTimeout(parkTimer);
+  clearTimeout(parkTimer); parkTimer = 0;
   if (on && dropLater && !gameDead) { dropGame(...dropLater); return; }
   if (parked === on || !gameStarted || gameDead) return;
   parked = on;
@@ -1346,7 +1346,7 @@ function autoChanged(s) {
   net.setAuto(s, autoPlan?.launch);
   // the race is over for this player (its results screen, or the game's menus after it): a
   // moment to see the finish, then the room
-  if (s === AUTO.RESULTS || (s === AUTO.LOBBY && was === AUTO.RACING)) { clearTimeout(parkTimer); parkTimer = setTimeout(() => park(true), 2500); }
+  if (s === AUTO.RESULTS || (s === AUTO.LOBBY && was === AUTO.RACING)) { clearTimeout(parkTimer); parkTimer = setTimeout(() => { parkTimer = 0; park(true); }, 2500); }
   const t = autoText(s);
   if (t) $('loading-text').textContent = t;
   if (s === AUTO.RACING || s === AUTO.FAILED || s === AUTO.OFF || s === AUTO.LOBBY) autoHold = false;
@@ -1874,12 +1874,12 @@ function setupOnline() {
   });
   // Out of the room (removed by the owner, or the place in it gone for good: a short drop resumes)
   // while the game loads for the room's race, starts it, or waits behind the room: the game goes
-  // (dropGame). One in the race goes once it's over; one the player started from the game's own
-  // menus stays.
+  // (dropGame). One in the race goes once it's over, as does one just over (its results, before it
+  // goes behind the room: park drops it then); one the player started from the game's own menus stays.
   const outOfRoom = (why, keepHash) => {
     if (gameDead) return;
     if (parked || (autoPlan && preRace())) dropGame(why, keepHash);
-    else if (autoPlan && autoState === AUTO.RACING) { dropLater = [why, keepHash]; log('online: out of the room; the game goes after this race'); }
+    else if (parkTimer || (autoPlan && autoState === AUTO.RACING)) { dropLater = [why, keepHash]; log('online: out of the room; the game goes after this race'); }
   };
   net.addEventListener('kicked', () => outOfRoom('The room\'s owner removed you from the room.'));
   net.addEventListener('disconnected', () => outOfRoom('The connection to the room was lost.', true));
