@@ -2,11 +2,14 @@
  * section 6A) without anyone touching its menus. It does what the menus' own buttons do, by
  * calling the game's functions behind them and setting the values they set: no cursor, no clicks.
  *
- * The page (web/main.js):  rt_auto_start(role, seats, race)  role 1 host, 2 client; seats: players
+ * The page (web/main.js):  rt_auto_start(role, seats, race, run)  role 1 host, 2 client; seats: players;
+ *                                                       run: the page's number for this start
  *                          rt_auto_go()                       host: everyone is ready, start
  *                          rt_auto_leave()                    after a race, not in the next: out of its game
  *                          rt_auto_stop()                     the menus are the player's again
- *   and hears Module.onAuto(state): AUTO_* below, and Module.onRaceResults(json) after a race.
+ *   and hears Module.onAuto(state, run): AUTO_* below, and Module.onRaceResults(json, run) after a
+ *   race. run is the start's own, as the game's thread had it when it happened: a report that
+ *   comes late, after the page has started another race, says which one it was about.
  * Natively: RT_AUTO=host|client, RT_AUTO_SEATS=n, RT_AUTO_RACE="track=4,laps=4,night=1",
  *   RT_AUTO_GO=ms (the host starts that long after its lobby opened). Tests of what comes after
  *   a race: RT_AUTO_FINISH=s (every player's car finishes s seconds into the race, as if it had
@@ -132,12 +135,13 @@ static int64_t press(CPU *c, uint32_t menu, const char *codelink) {
 /* ---------------------------------------------------------------- reporting */
 enum { AUTO_OFF = 0, AUTO_MENUS = 1, AUTO_CREATED = 2, AUTO_JOINED = 3, AUTO_READY = 4, AUTO_RACING = 5, AUTO_LOBBY = 6, AUTO_RESULTS = 7, AUTO_FAILED = 9 };
 static int state;
+static int run;                                   /* the page's number for the current start (rt_auto_start) */
 static void report(int s) {
     if (s == state) return;
     state = s;
     rt_log("auto: state %d", s);
 #ifdef __EMSCRIPTEN__
-    MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onAuto) Module.onAuto($0); }, s);
+    MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onAuto) Module.onAuto($0, $1); }, s, run);
 #endif
 }
 
@@ -259,7 +263,7 @@ static void results(void) {
     snprintf(results_json + k, sizeof results_json - (size_t)k, "]}");
     rt_log("auto: results %s", results_json);
 #ifdef __EMSCRIPTEN__
-    MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onRaceResults) Module.onRaceResults(UTF8ToString($0)); }, results_json);
+    MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onRaceResults) Module.onRaceResults(UTF8ToString($0), $1); }, results_json, run);
 #endif
 }
 
@@ -293,8 +297,8 @@ static uint32_t to_menu(const char *name) {      /* action code 9 with the menu'
 }
 
 /* the step for the shown menu, from inside its tick; returns an action code for the loop (0: none) */
-static void begin(int r, int n, const char *race);
-void rt_auto_start(int r, int n, const char *race);
+static void begin(int r, int n, const char *race, int rn);
+void rt_auto_start(int r, int n, const char *race, int rn);
 static char again[256];                           /* natively: RT_AUTO_AGAIN=race, raced after the first */
 static int again_as, again_seats, redone;          /* natively: RT_AUTO_AGAIN_AS=host|client, RT_AUTO_AGAIN_SEATS=n for it */
 static uint32_t step(CPU *c, uint32_t menu) {
@@ -316,7 +320,7 @@ static uint32_t step(CPU *c, uint32_t menu) {
      * next one (RT_AUTO_AGAIN, RT_AUTO_AGAIN_AS) started, as the page does for a new launch */
     if (!strcmp(m, "mainmult") && !raced && again[0] && getenv("RT_AUTO_REDO") && t - menu_since > atof(getenv("RT_AUTO_REDO")) && role > 0 && !redone) {
         redone = 1; rt_log("auto: (test) the race is off, the next one");
-        rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, again);
+        rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, again, run + 1);
         return 0;
     }
 
@@ -440,7 +444,7 @@ static uint32_t after(CPU *c, uint32_t menu) {
     if (!strcmp(m, "postgame") && getenv("RT_AUTO_LEAVE") && t - menu_since > 3000 && role > 0 && role != 3) { void rt_auto_leave(void); rt_auto_leave(); return 0; }   /* natively (tests) */
     if (!strcmp(m, "postgame") && again[0] && t - menu_since > 3000) {   /* natively: RT_AUTO_AGAIN=race, the next race */
         char race[256]; snprintf(race, sizeof race, "%s", again); again[0] = 0;
-        rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, race);   /* as the page does: queued */
+        rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, race, run + 1);   /* as the page does: queued */
     }
     return 0;
 }
@@ -470,8 +474,9 @@ static void unhook_all(void) {
     nhooks = 0;
 }
 
-static void begin(int r, int n, const char *race) {
+static void begin(int r, int n, const char *race, int rn) {
     role = r; seats = n < 2 ? 2 : n; go = 0; raced = 0; step_menu[0] = 0;
+    run = rn; state = -1;                         /* a new start: its first report goes out, whatever the last one said */
     snprintf(race_spec, sizeof race_spec, "%s", race ? race : "");
     spec_game();
     rt_log("auto: %s, %d players, race %s", r == 1 ? "host" : "client", seats, race_spec[0] ? race_spec : "(the game's)");
@@ -488,16 +493,16 @@ static void do_stop(void) { if (role > 0) rt_log("auto: stopped"); role = -1; re
  * becomes a command (the race copied in), and autopilot_frame() carries them out in order on the
  * game's thread, so the walk's state is only ever touched there. */
 enum { CMD_START = 1, CMD_GO, CMD_LEAVE, CMD_STOP };
-typedef struct { int kind, r, n; char race[256]; } AutoCmd;
+typedef struct { int kind, r, n, run; char race[256]; } AutoCmd;
 #define NCMD 8
 static AutoCmd cmds[NCMD];
 static unsigned cmd_in, cmd_out;
 static pthread_mutex_t cmd_mu = PTHREAD_MUTEX_INITIALIZER;
-static void cmd_put(int kind, int r, int n, const char *race) {
+static void cmd_put(int kind, int r, int n, const char *race, int rn) {
     pthread_mutex_lock(&cmd_mu);
     if (cmd_in - cmd_out < NCMD) {
         AutoCmd *c = &cmds[cmd_in++ % NCMD];
-        c->kind = kind; c->r = r; c->n = n; snprintf(c->race, sizeof c->race, "%s", race ? race : "");
+        c->kind = kind; c->r = r; c->n = n; c->run = rn; snprintf(c->race, sizeof c->race, "%s", race ? race : "");
     } else rt_log("auto: too many commands, one dropped");
     pthread_mutex_unlock(&cmd_mu);
 }
@@ -509,7 +514,7 @@ static void cmd_run(void) {
         if (any) c = cmds[cmd_out++ % NCMD];
         pthread_mutex_unlock(&cmd_mu);
         if (!any) return;
-        if (c.kind == CMD_START) begin(c.r, c.n, c.race);
+        if (c.kind == CMD_START) begin(c.r, c.n, c.race, c.run);
         else if (c.kind == CMD_GO) do_go();
         else if (c.kind == CMD_LEAVE) do_leave();
         else if (c.kind == CMD_STOP) do_stop();
@@ -518,19 +523,19 @@ static void cmd_run(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
-void rt_auto_start(int r, int n, const char *race) { cmd_put(CMD_START, r, n, race); }
+void rt_auto_start(int r, int n, const char *race, int rn) { cmd_put(CMD_START, r, n, race, rn); }
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
-void rt_auto_go(void) { cmd_put(CMD_GO, 0, 0, NULL); }
+void rt_auto_go(void) { cmd_put(CMD_GO, 0, 0, NULL, 0); }
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
-void rt_auto_leave(void) { cmd_put(CMD_LEAVE, 0, 0, NULL); }
+void rt_auto_leave(void) { cmd_put(CMD_LEAVE, 0, 0, NULL, 0); }
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
-void rt_auto_stop(void) { cmd_put(CMD_STOP, 0, 0, NULL); }
+void rt_auto_stop(void) { cmd_put(CMD_STOP, 0, 0, NULL, 0); }
 
 /* every frame (game_frame, on the game's thread): watch the menus, hook the shown one */
 void autopilot_frame(void) {
@@ -557,7 +562,7 @@ void autopilot_frame(void) {
             if (getenv("RT_AUTO_AGAIN")) snprintf(again, sizeof again, "%s", getenv("RT_AUTO_AGAIN"));
             if (getenv("RT_AUTO_AGAIN_AS") && *getenv("RT_AUTO_AGAIN_AS")) again_as = !strcmp(getenv("RT_AUTO_AGAIN_AS"), "host") ? 1 : 2;
             if (getenv("RT_AUTO_AGAIN_SEATS")) again_seats = atoi(getenv("RT_AUTO_AGAIN_SEATS"));
-            begin(!strcmp(e, "host") ? 1 : 2, getenv("RT_AUTO_SEATS") ? atoi(getenv("RT_AUTO_SEATS")) : 2, getenv("RT_AUTO_RACE"));
+            begin(!strcmp(e, "host") ? 1 : 2, getenv("RT_AUTO_SEATS") ? atoi(getenv("RT_AUTO_SEATS")) : 2, getenv("RT_AUTO_RACE"), 1);
         }
     }
     if (role <= 0) { if (nhooks) unhook_all(); return; }

@@ -173,6 +173,10 @@ export class Net extends EventTarget {
       if (q) q.state = p.state; else { this.addPeer(p.id, p.name, false, p.state, p.cc); this.emit('log', `${p.name} joined the room`); }
     }
     if (this.state) this.send({ t: 'state', state: this.state });
+    // the autopilot's word while we were away was lost: again, if the room still has that launch
+    // with us in it and doesn't know it yet
+    const a = this.autoMine, l = this.lobby?.launch;
+    if (a?.launch && l?.id === a.launch && l.seats.includes(this.id) && this.lobby.members[this.id]?.auto !== a.state) this.setAuto(a.state, a.launch);
     this.emit('log', `reconnected to the online server after ${(away / 1000).toFixed(1)} s`);
     this.emit('status');
     this.checkLaunch();                          // a launch while we were away
@@ -248,7 +252,12 @@ export class Net extends EventTarget {
   setRace(race) { this.send({ t: 'race', race }); }
   setMe(me) { this.send({ t: 'me', ...me }); }
   sendResults(launch, players) { if (this.id) this.send({ t: 'results', launch, players }); }
-  setAuto(state) { if (this.lobby) this.lobby.members[this.id] = { ...this.lobby.members[this.id], auto: state }; this.send({ t: 'auto', state }); }
+  // the game's autopilot, for this launch (lobby.mjs: only a launch's own players, about it, count)
+  setAuto(state, launch) {
+    if (this.lobby) this.lobby.members[this.id] = { ...this.lobby.members[this.id], auto: state };
+    this.autoMine = { state, launch };
+    this.send({ t: 'auto', state, launch });
+  }
   say(text) { this.send({ t: 'chat', text }); }
   rename(name) { if (this.id) this.send({ t: 'name', name }); }
   goNow() { this.send({ t: 'go' }); }

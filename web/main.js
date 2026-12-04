@@ -1291,6 +1291,7 @@ function waitForPad() {
 // Players, Network IPX, create or join the host's game, the room's race settings, Ready, Start.
 // The loading cover stays over it, saying what's happening, until the race is on.
 let autoPlan = null, autoHold = false, autoState = 0, autoGoAt = 0, gameMod = null;
+let autoRuns = 0;                           // each start's own number (autoPlan.run): the game's reports carry it
 let parkOnStart = false;                    // the room called the race off while the game was loading
 let chatOverlayOn = () => {};               // the room's chat over the game (room.js), from the start
 const AUTO = { OFF: 0, MENUS: 1, CREATED: 2, JOINED: 3, READY: 4, RACING: 5, LOBBY: 6, RESULTS: 7, FAILED: 9 };
@@ -1318,7 +1319,7 @@ function park(on) {
 function autoBegin(mod) {
   if (!autoPlan || !mod?._rt_auto_start) { if (autoPlan) log('auto: this game build has no autopilot'); autoPlan = null; return; }
   autoHold = true; autoGoAt = 0;
-  mod.ccall('rt_auto_start', null, ['number', 'number', 'string'], [autoPlan.role, autoPlan.seats, autoPlan.race]);
+  mod.ccall('rt_auto_start', null, ['number', 'number', 'string', 'number'], [autoPlan.role, autoPlan.seats, autoPlan.race, autoPlan.run]);
   log(`auto: ${autoPlan.role === 1 ? 'hosting' : 'joining'} the room's race (${autoPlan.seats} players, ${autoPlan.race})`);
 }
 function autoText(s) {
@@ -1332,7 +1333,7 @@ function autoChanged(s) {
   const was = autoState;
   autoState = s;
   log('auto: state', s);
-  net.setAuto(s);
+  net.setAuto(s, autoPlan?.launch);
   // the race is over for this player (its results screen, or the game's menus after it): a
   // moment to see the finish, then the room
   if (s === AUTO.RESULTS || (s === AUTO.LOBBY && was === AUTO.RACING)) { clearTimeout(parkTimer); parkTimer = setTimeout(() => park(true), 2500); }
@@ -1351,7 +1352,8 @@ function autoCheckGo() {
   const allReady = others.length > 0 && others.every((id) => l.members[id]?.auto === AUTO.READY);
   if (allReady || (autoGoAt && performance.now() > autoGoAt)) {
     autoState = -1;                                                 // once
-    setTimeout(() => { gameMod.ccall('rt_auto_go', null, [], []); log('auto: go'); }, allReady ? 2500 : 0);
+    const plan = autoPlan;                                          // (not if the race is off by then)
+    setTimeout(() => { if (autoPlan !== plan) return; gameMod.ccall('rt_auto_go', null, [], []); log('auto: go'); }, allReady ? 2500 : 0);
   }
 }
 setInterval(autoCheckGo, 2000);
@@ -1393,8 +1395,11 @@ async function start() {
     onAbort: (what) => { log('ABORT', what); track('error', { kind: 'abort', msg: String(what) }); gameStopped(abortText(String(what))); },
     onGameMessage: (t) => { log('ERROR game message:', t); track('error', { kind: 'message', msg: t }); noteCrash(t); },
     onLap: reportLap,                                                // each lap the player finishes (game.c)
-    onAuto: (s) => autoChanged(s),                                   // the autopilot's progress (autopilot.c)
-    onRaceResults: (json) => {                                       // the race's results (autopilot.c), for the room
+    // the autopilot's progress (autopilot.c), with the start it was about: a late one from a
+    // start the room has called off since doesn't count for the next
+    onAuto: (s, run) => { if (run === autoPlan?.run) autoChanged(s); else log(`auto: state ${s} from an earlier start, not this one's`); },
+    onRaceResults: (json, run) => {                                  // the race's results (autopilot.c), for the room
+      if (run !== autoPlan?.run) { log('online: results from an earlier start, not sent'); return; }
       try {
         const r = JSON.parse(json);
         log('online: results', (r.players || []).map((p) => `${p.place}. ${p.name} ${p.done === 1 ? (p.time / 64).toFixed(2) + ' s' : p.done < 0 ? 'out' : `${p.laps} laps`}`).join(' · '));
@@ -1808,7 +1813,7 @@ function setupOnline() {
       `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
     const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`];
     autoPlan = {
-      role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id,
+      role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id, run: ++autoRuns,
       // game=: the host's game is named after this race, and the others join only that one
       race: [`game=${String(l.id).replace(/[^a-z0-9]/gi, '')}`, ...(l.host === net.id ? [...race, ...me] : me)].join(','),
     };

@@ -356,7 +356,10 @@ class Client {
       say(this.room, `${old} is now ${n}.`);
       roomsChanged();
     } else if (m.t === 'auto' && this.id) {
-      const st = Number(m.state);
+      // only from a player in the launch going on, about that launch (a late word from one the
+      // room called off would count for the next)
+      const st = Number(m.state), l = this.room.launch;
+      if (!l || m.launch !== l.id || !l.seats.includes(this.id)) return;
       if (!Number.isInteger(st) || st < 0 || st > 9 || st === this.auto) return;
       this.auto = st;
       for (const c of this.room.members.values()) if (c !== this) c.json({ t: 'auto', id: this.id, state: st });

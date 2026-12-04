@@ -13,7 +13,9 @@ LIMIT.perIp = 1000; LIMIT.clients = 1000;
 // (servedBuild): the players here look like that page, with that build
 const BUILD = 'test:00000000';
 servedBuild(BUILD);
+const socks = [];                                                // the server's end of each player's socket (drop())
 const server = createServer().on('upgrade', (req, sock) => {
+  socks.push(sock);
   req.headers.origin = `http://${req.headers.host}`; req.headers['user-agent'] = 'Mozilla/5.0 (lobbytest)';
   handleUpgrade(req, sock);
 });
@@ -33,6 +35,8 @@ async function player(name) {
     for (const w of [...p.waiters]) if (w.test(m)) { p.waiters.splice(p.waiters.indexOf(w), 1); w.done(m); }
   };
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  p.sock = socks.at(-1);
+  p.drop = () => p.sock.destroy();                               // the connection lost, not closed: the place is kept
   p.send = (o) => ws.send(JSON.stringify(['create', 'hello', 'quick'].includes(o.t) && !('build' in o) ? { ...o, build: BUILD } : o));
   p.wait = (test, ms = 5000) => new Promise((done, fail) => {
     const old = p.got.find(test); if (old) return done(old);
@@ -41,7 +45,7 @@ async function player(name) {
     p.waiters.push(w);
   });
   p.since = () => { p.got = []; };
-  p.welcome = async (msg) => { p.since(); p.send(msg); const w = await p.wait((m) => m.t === 'welcome' || m.t === 'error'); if (w.t === 'error') throw new Error(w.error); p.id = w.id; p.room = w.room; return w; };
+  p.welcome = async (msg) => { p.since(); p.send(msg); const w = await p.wait((m) => m.t === 'welcome' || m.t === 'error'); if (w.t === 'error') throw new Error(w.error); p.id = w.id; p.room = w.room; p.token = w.token; return w; };
   p.close = () => ws.close();
   return p;
 }
@@ -71,9 +75,68 @@ await test('a launch is racing once a game says its race is loaded, not when the
   a.since(); a.send({ t: 'state', state: 'game' }); b.send({ t: 'state', state: 'game' });
   await sleep(300);
   check(!a.got.some((m) => m.t === 'phase' && m.phase === 'racing'), 'loading the game alone makes it racing');
-  (l.host === a.id ? a : b).send({ t: 'auto', state: AUTO_RACING });
+  (l.host === a.id ? a : b).send({ t: 'auto', state: AUTO_RACING, launch: l.id });
   await phase(a, 'racing');
   check(true, 'racing');
+});
+
+await test("a guest's race doesn't make the launch racing: its host leaving still calls it off", async (mk) => {
+  const [a, b, c] = [await mk('Anna'), await mk('Bert'), await mk('Carl')];
+  const l = await launched([a, b, c]);
+  const host = [a, b, c].find((p) => p.id === l.host), rest = [a, b, c].filter((p) => p !== host);
+  for (const p of [a, b, c]) p.send({ t: 'state', state: 'game' });
+  rest[0].since(); rest[0].send({ t: 'auto', state: AUTO_RACING, launch: l.id });
+  await sleep(300);
+  check(!rest[0].got.some((m) => m.t === 'phase' && m.phase === 'racing'), "racing on a guest's word");
+  host.close();
+  await phase(rest[0], 'waiting');
+  await chatHas(rest[0], 'its host left');
+  check(true, 'called off');
+});
+
+await test('a late word from a launch the room called off, or from a player not in the launch, does not count', async (mk) => {
+  const [a, b, c] = [await mk('Anna'), await mk('Bert'), await mk('Carl')];
+  await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Anna' });
+  for (const p of [b, c]) await p.welcome({ t: 'hello', room: a.room, name: p.name, mustExist: true });
+  const launch = async () => {
+    a.since(); a.send({ t: 'me', ready: true }); b.send({ t: 'me', ready: true });   // Carl watches
+    await phase(a, 'countdown'); a.send({ t: 'go' });
+    return (await phase(a, 'launch', 6000)).launch;
+  };
+  LOBBY.launchMs = 300;                                          // the first launch: off by its timer
+  const l1 = await launch();
+  await phase(a, 'waiting', 3000); LOBBY.launchMs = 120e3;
+  const l2 = await launch();
+  check(l2.id !== l1.id, 'a new launch');
+  const host = l2.host === a.id ? a : b, watch = host === a ? b : a;
+  watch.since();
+  host.send({ t: 'auto', state: AUTO_RACING, launch: l1.id });   // the race called off, late
+  c.send({ t: 'auto', state: AUTO_RACING, launch: l2.id });      // not in it
+  host.send({ t: 'auto', state: AUTO_RACING });                  // no launch said
+  await sleep(300);
+  check(!watch.got.some((m) => m.t === 'phase' && m.phase === 'racing'), "racing on a word that isn't the launch's");
+  check(!watch.got.some((m) => m.t === 'auto'), "a word that isn't the launch's went to the room");
+  host.send({ t: 'auto', state: AUTO_RACING, launch: l2.id });
+  await phase(watch, 'racing');
+  check(true, "racing on the host's word");
+});
+
+await test("the host's Racing sent again after a resume counts; the same again does nothing", async (mk) => {
+  const [a, b] = [await mk('Anna'), await mk('Bert')];
+  const l = await launched([a, b]);
+  const host = l.host === a.id ? a : b, other = host === a ? b : a;
+  // the host's socket drops; a new one takes its place back (net.js resume)
+  host.drop(); await sleep(150);
+  const h2 = await mk('Anna again');
+  h2.since(); h2.send({ t: 'resume', token: host.token });
+  const w = await h2.wait((m) => m.t === 'welcome');
+  check(w.resumed && w.lobby.phase === 'launch' && w.lobby.launch.id === l.id, 'the launch is still there after the resume');
+  other.since();
+  h2.send({ t: 'auto', state: AUTO_RACING, launch: l.id });
+  h2.send({ t: 'auto', state: AUTO_RACING, launch: l.id });
+  await phase(other, 'racing');
+  await sleep(200);
+  check(other.got.filter((m) => m.t === 'auto').length === 1, `the same word twice went out ${other.got.filter((m) => m.t === 'auto').length} times`);
 });
 
 await test('the launch is off when its host leaves', async (mk) => {
@@ -195,6 +258,26 @@ await test('a launch missed while reconnecting starts once, and one already hand
   m.addEventListener('launch', () => got++); m.addEventListener('launch-other', () => got++);
   m.onMessage({ t: 'welcome', id: 'me', room: 'r', info: {}, token: 't', peers: [], lobby: lobby(L('four')) });
   check(got === 0, 'a newcomer got the launch going on');
+});
+
+await test("net.js: the autopilot's word lost while away goes again after a resume, once", async () => {
+  const n = new Net(); const sent = []; n.send = (o) => sent.push(o);
+  const L = { id: 'L1', host: 'me', seats: ['me', 'h'], race: {} };
+  const lobby = (auto, launch = L) => ({ phase: 'launch', launch, members: { me: { auto }, h: {} }, chat: [], race: {} });
+  n.onMessage({ t: 'welcome', id: 'me', room: 'r', info: {}, token: 't', peers: [], lobby: lobby(0, null) });
+  n.lobby = lobby(0);
+  n.setAuto(4, 'L1');                                           // Ready, reached while the socket was down
+  sent.length = 0;
+  n.lostAt = Date.now() - 1000;
+  n.onMessage({ t: 'welcome', resumed: true, id: 'me', token: 't2', info: {}, peers: [], lobby: lobby(0) });
+  check(sent.filter((o) => o.t === 'auto').map((o) => `${o.state}:${o.launch}`).join() === '4:L1', `after a resume: ${JSON.stringify(sent.filter((o) => o.t === 'auto'))}`);
+  sent.length = 0;
+  n.lostAt = Date.now() - 1000;                                 // resumed again: the room has it now
+  n.onMessage({ t: 'welcome', resumed: true, id: 'me', token: 't3', info: {}, peers: [], lobby: lobby(4) });
+  check(!sent.some((o) => o.t === 'auto'), 'sent again though the room had it');
+  n.lostAt = Date.now() - 1000;                                 // the launch is over: not again
+  n.onMessage({ t: 'welcome', resumed: true, id: 'me', token: 't4', info: {}, peers: [], lobby: lobby(0, { ...L, id: 'L2' }) });
+  check(!sent.some((o) => o.t === 'auto'), 'sent for another launch');
 });
 
 server.close();
