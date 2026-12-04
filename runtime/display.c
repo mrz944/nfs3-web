@@ -117,7 +117,8 @@ static void sleep_until_ms(uint64_t ms) {
 }
 static void *script_main(void *p) {
     char *spec = p;
-    for (char *tok = strtok(spec, ","); tok; tok = strtok(NULL, ",")) {
+    char *save = NULL;
+    for (char *tok = strtok_r(spec, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
         uint64_t t = strtoull(tok, NULL, 10);
         char *k = strchr(tok, ':'); if (!k) continue;
         k++;
