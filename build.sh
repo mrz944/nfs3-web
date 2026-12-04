@@ -2,6 +2,9 @@
 # Native (Linux) build of the recompiled game, for bring-up and debugging.
 #   ./build.sh <game dir>        lift (if needed) + compile
 #   RELIFT=1 ./build.sh <dir>    force re-lift
+#   LIFT_ONLY=1 ./build.sh <dir> lift (if needed) and stop (build-web.sh)
+# A module is lifted again by itself when the lifter (tools/lift.py, discover.py, pe.py), the
+# module's file or build/missing.txt changed since it was lifted.
 # Lifted modules: nfs3.exe and the software thrash driver (drivers/softtri/softtria.dll).
 set -e
 cd "$(dirname "$0")"
@@ -14,10 +17,16 @@ SEEDS=""; [ -f build/missing.txt ] && SEEDS="--seeds build/missing.txt"
 MODULES="nfs3:nfs3.exe:400000 softtria:drivers/softtri/softtria.dll:b00000 eacsnd:eacsnd.dll:c00000 voodoo2a:drivers/glide3x/voodoo2a.dll:d00000"
 for m in $MODULES; do
   n=${m%%:*}; r=${m#*:}; pe=${r%%:*}; base=${r##*:}
-  if [ ! -f "gen/$n/dispatch.c" ] || [ -n "$RELIFT" ]; then
+  stale=""
+  for f in tools/lift.py tools/discover.py tools/pe.py "$GAME/$pe" build/missing.txt; do
+    [ -f "$f" ] && [ "$f" -nt "gen/$n/dispatch.c" ] && stale="$f"
+  done
+  if [ ! -f "gen/$n/dispatch.c" ] || [ -n "$RELIFT" ] || [ -n "$stale" ]; then
+    [ -n "$stale" ] && [ -f "gen/$n/dispatch.c" ] && echo "lifting $n again: $stale changed"
     rm -rf "gen/$n"; .venv/bin/python -I tools/lift.py "$GAME/$pe" "gen/$n" $SEEDS --name "$n" --base "$base"
   fi
 done
+mods=$(mktemp)
 {
   echo '#include <stddef.h>'; echo '#include <stdint.h>'
   echo 'typedef struct { uint32_t addr; void (*fn)(void *); } FuncEnt;'
@@ -26,7 +35,10 @@ done
   for m in $MODULES; do n=${m%%:*}; r=${m#*:}; pe=${r%%:*}; base=${r##*:}
     echo "  {\"$(basename "$pe")\", g_functab_$n, &g_functab_${n}_len, 0x${base}u},"; done
   echo '  {0}};'
-} > gen/modules.c
+} > "$mods"
+cmp -s "$mods" gen/modules.c || cp "$mods" gen/modules.c   # unchanged: left alone, so nothing recompiles
+rm -f "$mods"
+[ -n "$LIFT_ONLY" ] && exit 0
 mkdir -p build/obj
 CFLAGS="-O2 -g -w -fno-strict-aliasing -Iruntime $(pkg-config --cflags sdl2 2>/dev/null)"
 ls gen/*/*.c gen/modules.c runtime/*.c | xargs -P"$(nproc)" -I{} sh -c '
