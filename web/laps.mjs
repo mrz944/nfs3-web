@@ -28,7 +28,7 @@
 // (replays.mjs, the cheat byte in its config copy) or tools/lap-cheats.mjs.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { badName, cleanName, clientIp, foreignOrigin } from './relay.mjs';
+import { badName, cleanName, clientIp, notOurPage } from './relay.mjs';
 import { foldName, TOKEN } from './players.mjs';
 
 export const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8, instant: 16, gears: 32, mods: 64, cheat: 128 };
@@ -135,7 +135,7 @@ export function createLaps(dir, players) {
 
   const recent = new Map();           // ip -> [count, 10-minute window]
   function handlePost(req, res) {
-    if (foreignOrigin(req)) { res.writeHead(403).end(); req.resume(); return; }
+    if (notOurPage(req)) { res.writeHead(403).end(); req.resume(); return; }
     let body = '';
     req.setEncoding('utf8');
     req.on('data', (d) => { body += d; if (body.length > 1024) req.destroy(); });
