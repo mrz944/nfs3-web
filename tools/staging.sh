@@ -31,10 +31,21 @@ setup)
   cp "$main/web/game-source.json" web/game-source.json
   # gen/ (the lifted code) and game/ (the game's files): reflink copies too, so a staging build or
   # relift (build.sh) and the native tests never write into the live checkout's. Links from an
-  # older setup are replaced by copies of what they point to: only the link goes.
+  # older setup are replaced by copies of what they point to: only the link goes. Each copy is
+  # made beside it (.gen.part), named .gen.new once complete, and only then takes the link's
+  # place: stopped halfway, the link still works, and running setup again finishes the job.
   for d in gen game; do
-    if [ -L "$d" ]; then t=$(readlink -f "$d"); rm -- "$d"; cp -a --reflink=auto "$t" "$d"
-    elif [ ! -e "$d" ]; then cp -a --reflink=auto "$main/$d" "$d"; fi
+    part=".$d.part" new=".$d.new"
+    if [ ! -e "$new" ] && { [ -L "$d" ] || [ ! -e "$d" ]; }; then
+      if [ -L "$d" ]; then src=$(readlink -f "$d"); else src="$main/$d"; fi
+      rm -rf -- "./${part:?}"
+      cp -a --reflink=auto "$src" "$part"
+      mv -- "$part" "$new"
+    fi
+    if [ -e "$new" ]; then
+      if [ -L "$d" ]; then rm -- "$d"; fi
+      if [ -e "$d" ]; then echo "$d is a directory already: $new left as it is"; else mv -- "$new" "$d"; fi
+    fi
   done
   mkdir -p build/cloudflare
   [ -e build/cloudflare/turn.json ] || { [ -e "$main/build/cloudflare/turn.json" ] && install -m 600 "$main/build/cloudflare/turn.json" build/cloudflare/turn.json; } || true

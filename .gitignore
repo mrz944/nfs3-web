@@ -27,4 +27,8 @@ credentials.json
 # staging worktree (tools/staging.sh): links to the main checkout, and the game pack it serves
 /gen
 /game
+/.gen.part
+/.gen.new
+/.game.part
+/.game.new
 web/pack/
