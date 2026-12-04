@@ -4,7 +4,7 @@
  *
  * The page (web/main.js):  rt_auto_start(role, seats, race, run)  role 1 host, 2 client; seats: players;
  *                                                       run: the page's number for this start
- *                          rt_auto_go()                       host: everyone is ready, start
+ *                          rt_auto_go(players)                host: start once this many are in and ready
  *                          rt_auto_leave()                    after a race, not in the next: out of its game
  *                          rt_auto_stop()                     the menus are the player's again
  *   and hears Module.onAuto(state, run): AUTO_* below, and Module.onRaceResults(json, run) after a
@@ -268,9 +268,9 @@ static void results(void) {
 }
 
 /* every other player in the game's lobby is ready (what 0x49ab60 checks before Start Race) */
-static int all_ready(void) {
+static int all_ready(int players) {
     int n = (int16_t)RD16(0x7a2276u);
-    if (n < 2) return 0;
+    if (n < players || n > 8) return 0;
     for (int slot = 1; slot < n; slot++) {
         int idx = -1;
         for (int i = 0; i < 8; i++) if ((int16_t)RD16(0x7a227au + 2u * (uint32_t)i) == slot) { idx = i; break; }
@@ -280,11 +280,12 @@ static int all_ready(void) {
 }
 
 /* ---------------------------------------------------------------- the walk */
+static int cmd_pending(void);                     /* a page command waits (below) */
 static int role;                                  /* 0 not yet, -1 off, 1 host, 2 client, 3 leaving the last race's game */
 static int seats = 2;                             /* players in the race */
-static int go;                                    /* host: start the race (everyone is in and ready) */
+static int go_players;                            /* host: minimum players to start with, 0 until the page says go */
 static double go_after;                           /* natively: RT_AUTO_GO=ms in the game's lobby */
-static double finish_at, finish_after;           /* natively: RT_AUTO_FINISH=s, every player finishes then (tests) */
+static double finish_at, finish_after;           /* RT_AUTO_FINISH=s: every player finishes then (tests; the page never sets it) */
 static int raced;                                 /* the race has started */
 static char step_menu[16]; static double menu_since; static int tries;
 static double next_try;
@@ -316,14 +317,13 @@ static uint32_t step(CPU *c, uint32_t menu) {
     const char *m = menu_name(menu);
     double t = now_ms();
     int lobby = !strcmp(m, "mainmult");
-    if (strcmp(m, step_menu)) {                                      /* a new screen: let it settle */
+    if (strcmp(m, step_menu)) {                                      /* the real menu tick has already run */
         if (!step_menu[0] || lobby) apply_me(c);                     /* my car, before the lobby sends it */
         snprintf(step_menu, sizeof step_menu, "%s", m); menu_since = t; tries = 0;
-        next_try = t + (!strcmp(m, "ipx") ? 1500 : 400);
+        next_try = t;
         if (lobby && right_lobby()) {                                /* (else: left below, then created or joined anew) */
             report(role == 1 ? AUTO_CREATED : AUTO_JOINED);
             if (role == 1 && race_spec[0]) apply_race();             /* the host's lobby holds the race; the others get it */
-            if (role == 2) next_try = t + 1500;                      /* a moment in the lobby, then ready */
         }
     }
     if (t < next_try) return 0;
@@ -362,30 +362,26 @@ static uint32_t step(CPU *c, uint32_t menu) {
         next_try = t + 3000;
         return ok ? to_menu("mainmult") : 0;                         /* to the game's lobby */
     }
-    if (!strcmp(m, "ipx") && role == 2) {                            /* client: join the host's game once it's listed */
-        next_try = t + 1000;
-        uint32_t list = RD32(0x5f3ff0u);
+    if (!strcmp(m, "ipx") && role == 2) {                            /* client: find this launch's session */
+        if (t - menu_since > 60000) { rt_log("auto: no game to join"); report(AUTO_FAILED); role = -1; return 0; }
+        /* The IPX list's refresh (0x43f220) calls the game's discovery function with
+         * a 384-tick window (3 seconds). Try a half-second scan first, then use full
+         * windows for higher-latency links or a host that is still starting. */
+        uint32_t ticks = t - menu_since < 3000 ? 64 : 384;
+        gcall(c, 0x49c0e0u, 3, 0, 0, 0);
+        uint32_t list = gcall(c, 0x49e3d0u, ticks, PLAYER_NAME, 1, 0x43f1f0u);
+        gcall(c, 0x49c0e0u, 0, 0, 0, 0);
+        WR32(0x5f3ff0u, list);
         int n = list ? (int16_t)RD16(list) : 0;
-        if (n <= 0) {                                                /* the game only searches when the screen opens: search again */
-            if (t - menu_since > 60000) { rt_log("auto: no game to join"); report(AUTO_FAILED); role = -1; return 0; }
-            next_try = t + 3000;
-            int64_t code = press(c, menu, "refreshlist");
-            rt_log("auto: client: search again -> %d", (int)code);
-            return code > 0 ? (uint32_t)code : 0;
+        uint32_t e = 0;
+        for (int i = 0; i < n && i < 20; i++) {
+            uint32_t entry = RD32(list + 4) + 64u * (uint32_t)i;
+            if (!game_name[0] || !strncmp((char *)(G + entry), game_name, sizeof game_name)) { e = entry; break; }
         }
-        uint32_t e = RD32(list + 4);                                 /* the room's game: the one named game=, else the first */
-        if (game_name[0]) {
-            uint32_t pick = 0;
-            for (int i = 0; i < n && i < 16 && !pick; i++) if (!strncmp((char *)(G + e + 64u * (uint32_t)i), game_name, sizeof game_name)) pick = e + 64u * (uint32_t)i;
-            if (!pick) {                                             /* not there yet (or an old game is): search again */
-                if (t - menu_since > 60000) { rt_log("auto: no game %s to join", game_name); report(AUTO_FAILED); role = -1; return 0; }
-                next_try = t + 2000;
-                rt_log("auto: client: %d listed, not %s yet", n, game_name);
-                int64_t code = press(c, menu, "refreshlist");
-                return code > 0 ? (uint32_t)code : 0;
-            }
-            e = pick;
-        }
+        if (!e) { next_try = now_ms() + 250; return 0; }
+        /* the search takes up to 3 s: a stop or a new start from the page meanwhile comes first
+         * (next frame), and this find is not joined */
+        if (cmd_pending()) { rt_log("auto: client: a command came during the search, not joining"); return 0; }
         if (tries++ >= 3) { rt_log("auto: couldn't join"); report(AUTO_FAILED); role = -1; return 0; }
         uint32_t ok = gcall(c, 0x49e800u, e + 0x2c, 0, 0, 0);
         if (ok) snprintf(joined_name, sizeof joined_name, "%s", game_name);
@@ -421,8 +417,10 @@ static uint32_t step(CPU *c, uint32_t menu) {
         return 0;
     }
     if (lobby && role == 1) {                       /* host: start once the page says so and all are ready */
-        next_try = t + 500;
-        if (go && all_ready() && !RD32(READY_FLAG)) { WR32(READY_FLAG, 1); rt_log("auto: host: start race"); }
+        if (go_players && all_ready(go_players) && !RD32(READY_FLAG)) {
+            WR32(READY_FLAG, 1);
+            rt_log("auto: host: start race, %d players in the game's lobby (the page asked for %d)", (int16_t)RD16(0x7a2276u), go_players);
+        }
         return 0;
     }
     if (role == 3) {                                                 /* left: the menus are the player's */
@@ -466,12 +464,21 @@ static uint32_t after(CPU *c, uint32_t menu) {
 static struct { uint32_t menu, orig; } hooks[HOOKS]; static int nhooks;
 static uint32_t hook_thunk;
 static uint32_t orig_tick(uint32_t menu) { for (int i = 0; i < nhooks; i++) if (hooks[i].menu == menu) return hooks[i].orig; return 0; }
+static void hook_menu(uint32_t menu);
 static uint32_t hook_tick(CPU *c, const uint32_t *a) {
     (void)a;
     uint32_t menu = c->r[EAX], orig = orig_tick(menu);
+    /* The IPX tick (0x440810) scans the LAN for three seconds when its refresh
+     * is due. During a launch the host creates a session and the guest runs its
+     * own timed search above. Let the menu resume refreshing once the walk ends. */
+    if (orig == 0x440810u && (role == 1 || role == 2) && !raced)
+        WR32(0x5f3fecu, RD32(0x79c1a4u) + 1);
     uint32_t code = orig ? gcall(c, orig, menu, menu, c->r[EBX], c->r[ECX]) : 0;
     if (code || role <= 0) return code;
-    return raced ? after(c, menu) : step(c, menu);
+    code = raced ? after(c, menu) : step(c, menu);
+    /* Hook before a menu transition: IPX can start discovery before its first frame. */
+    if (code && !raced && (role == 1 || role == 2)) hook_menu(menu_by_name("ipx"));
+    return code;
 }
 static void hook_menu(uint32_t menu) {
     if (!menu || RD32(menu + 0x10) == hook_thunk) return;
@@ -487,14 +494,13 @@ static void unhook_all(void) {
 }
 
 static void begin(int r, int n, const char *race, int rn) {
-    role = r; seats = n < 2 ? 2 : n; go = 0; raced = 0; step_menu[0] = 0;
+    role = r; seats = n < 2 ? 2 : n; go_players = 0; raced = 0; step_menu[0] = 0;
     run = rn; state = -1;                         /* a new start: its first report goes out, whatever the last one said */
     snprintf(race_spec, sizeof race_spec, "%s", race ? race : "");
     spec_game();
     rt_log("auto: %s, %d players, race %s", r == 1 ? "host" : "client", seats, race_spec[0] ? race_spec : "(the game's)");
     report(AUTO_MENUS);
 }
-static void do_go(void) { if (role == 1 && !go) { go = 1; rt_log("auto: go"); } }
 static void do_leave(void) {                      /* not in the next race: out of the last one's game */
     if (!raced && role > 0) return;
     rt_log("auto: leave the last race's game"); role = 3; raced = 0; step_menu[0] = 0;
@@ -510,6 +516,12 @@ typedef struct { int kind, r, n, run; char race[256]; } AutoCmd;
 static AutoCmd cmds[NCMD];
 static unsigned cmd_in, cmd_out;
 static pthread_mutex_t cmd_mu = PTHREAD_MUTEX_INITIALIZER;
+static int cmd_pending(void) {
+    pthread_mutex_lock(&cmd_mu);
+    int n = cmd_in != cmd_out;
+    pthread_mutex_unlock(&cmd_mu);
+    return n;
+}
 static void cmd_put(int kind, int r, int n, const char *race, int rn) {
     pthread_mutex_lock(&cmd_mu);
     if (cmd_in - cmd_out < NCMD) {
@@ -527,7 +539,7 @@ static void cmd_run(void) {
         pthread_mutex_unlock(&cmd_mu);
         if (!any) return;
         if (c.kind == CMD_START) begin(c.r, c.n, c.race, c.run);
-        else if (c.kind == CMD_GO) do_go();
+        else if (c.kind == CMD_GO && role == 1) go_players = c.n < 2 ? 2 : c.n;
         else if (c.kind == CMD_LEAVE) do_leave();
         else if (c.kind == CMD_STOP) do_stop();
     }
@@ -539,7 +551,7 @@ void rt_auto_start(int r, int n, const char *race, int rn) { cmd_put(CMD_START, 
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
-void rt_auto_go(void) { cmd_put(CMD_GO, 0, 0, NULL, 0); }
+void rt_auto_go(int players) { cmd_put(CMD_GO, 0, players, NULL, 0); }
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
@@ -551,6 +563,11 @@ void rt_auto_stop(void) { cmd_put(CMD_STOP, 0, 0, NULL, 0); }
 
 /* every frame (game_frame, on the game's thread): watch the menus, hook the shown one */
 void autopilot_frame(void) {
+    static int env_read;
+    if (!env_read) {                                                 /* (tests, also with the page's autopilot) */
+        env_read = 1;
+        if (getenv("RT_AUTO_FINISH")) finish_after = atof(getenv("RT_AUTO_FINISH"));
+    }
     cmd_run();
     static char last[16] = "?";
     const char *m = auto_menu();
@@ -570,7 +587,6 @@ void autopilot_frame(void) {
         role = -1;
         if (e && (!strcmp(e, "host") || !strcmp(e, "client"))) {
             if (getenv("RT_AUTO_GO")) go_after = atof(getenv("RT_AUTO_GO"));
-            if (getenv("RT_AUTO_FINISH")) finish_after = atof(getenv("RT_AUTO_FINISH"));
             if (getenv("RT_AUTO_AGAIN")) snprintf(again, sizeof again, "%s", getenv("RT_AUTO_AGAIN"));
             if (getenv("RT_AUTO_AGAIN_AS") && *getenv("RT_AUTO_AGAIN_AS")) again_as = !strcmp(getenv("RT_AUTO_AGAIN_AS"), "host") ? 1 : 2;
             if (getenv("RT_AUTO_AGAIN_SEATS")) again_seats = atoi(getenv("RT_AUTO_AGAIN_SEATS"));
@@ -598,6 +614,6 @@ void autopilot_frame(void) {
         else if (strncmp(m, "ps", 2) && state == AUTO_RACING) { rt_log("auto: out of the race, on %s", m); report(AUTO_LOBBY); }   /* (ps*: the pause menu's own) */
         return;
     }
-    if (role == 1 && go_after > 0 && !go && !strcmp(m, "mainmult") && now_ms() - menu_since > go_after) { go = 1; rt_log("auto: go (RT_AUTO_GO)"); }
+    if (role == 1 && go_after > 0 && !go_players && !strcmp(m, "mainmult") && now_ms() - menu_since > go_after) { go_players = 2; rt_log("auto: go (RT_AUTO_GO)"); }
     hook_menu(RD32(CUR_MENU));
 }
