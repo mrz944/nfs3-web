@@ -184,18 +184,24 @@ export function setupRoom(d) {
     if (net.isOwner && !me) {
       const menu = el('details', { className: 'mmenu' }, el('summary', { textContent: '⋯', title: 'Owner' }));
       const pin = el('button', { type: 'button', className: 'small secondary', textContent: l?.pin === id ? 'Let the site pick the host' : 'Make host' });
-      pin.onclick = () => net.pin(l?.pin === id ? null : id);
+      pin.onclick = done(menu, () => net.pin(l?.pin === id ? null : id));
       const kick = el('button', { type: 'button', className: 'small secondary', textContent: 'Remove from room' });
-      kick.onclick = () => { if (confirm(`Remove ${nameOf(id)} from the room for 10 minutes?`)) net.kick(id); };
+      kick.onclick = done(menu, () => { if (confirm(`Remove ${nameOf(id)} from the room for 10 minutes?`)) net.kick(id); });
       menu.append(el('div', {}, pin, kick));
       li.append(menu);
     } else if (net.isOwner && me) {
       const menu = el('details', { className: 'mmenu' }, el('summary', { textContent: '⋯', title: 'Owner' }));
       const pin = el('button', { type: 'button', className: 'small secondary', textContent: l?.pin === id ? 'Let the site pick the host' : 'Make me host' });
-      pin.onclick = () => net.pin(l?.pin === id ? null : id);
+      pin.onclick = done(menu, () => net.pin(l?.pin === id ? null : id));
       menu.append(el('div', {}, pin)); li.append(menu);
     }
     return li;
+  }
+  // An owner menu's action closes it: the list isn't redrawn while a menu is open or has the focus
+  // (drawMembers), so the room's answer (the host tag, the button's new text) never showed and
+  // "Make host" looked like it did nothing.
+  function done(menu, act) {
+    return () => { act(); menu.open = false; document.activeElement?.blur?.(); drawMembers(); };
   }
   function drawMembers() {
     const ul = $('members');

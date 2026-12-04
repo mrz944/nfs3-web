@@ -276,6 +276,21 @@ await test('another game build is refused on Create, Join and Quick Race', async
   }
 });
 
+await test("the owner picks another player to host, and the launch goes to them", async (mk) => {
+  const [a, b] = [await mk('Anna'), await mk('Bert')];
+  await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Anna' });
+  await b.welcome({ t: 'hello', room: a.room, name: 'Bert', mustExist: true });
+  a.since(); b.since();
+  a.send({ t: 'pin', id: b.id });
+  const ph = await b.wait((m) => m.t === 'phase' && m.pin === b.id, 3000).catch(() => null);
+  check(ph, `no phase with the pin: ${JSON.stringify(b.got.slice(-3))}`);
+  b.send({ t: 'pin', id: b.id });                                  // not the owner: ignored
+  for (const p of [a, b]) p.send({ t: 'me', ready: true });
+  await phase(a, 'countdown'); a.send({ t: 'go' });
+  const l = (await phase(a, 'launch', 6000)).launch;
+  check(l.host === b.id, `the launch went to ${l.host === a.id ? 'the owner' : l.host}`);
+});
+
 await test('a manifest without its fields is never served; a real new build is, and the old one keeps its grace', async (mk) => {
   const tryWith = async (p, build) => {
     p.since(); p.send({ t: 'create', room: { name: 'x', listed: false }, name: p.name, build });
