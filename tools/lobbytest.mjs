@@ -4,12 +4,19 @@
 //   node tools/lobbytest.mjs
 // The relay runs in this process on a free local port; the players are plain WebSockets.
 import { createServer } from 'node:http';
-import { handleUpgrade, LIMIT } from '../web/relay.mjs';
+import { handleUpgrade, LIMIT, servedBuild } from '../web/relay.mjs';
 import { LOBBY, AUTO_RACING } from '../web/lobby.mjs';
 import { Net } from '../web/net.js';
 
 LIMIT.perIp = 1000; LIMIT.clients = 1000;
-const server = createServer().on('upgrade', handleUpgrade);
+// the relay takes only this site's page (relay.mjs notOurPage) and the game build it served
+// (servedBuild): the players here look like that page, with that build
+const BUILD = 'test:00000000';
+servedBuild(BUILD);
+const server = createServer().on('upgrade', (req, sock) => {
+  req.headers.origin = `http://${req.headers.host}`; req.headers['user-agent'] = 'Mozilla/5.0 (lobbytest)';
+  handleUpgrade(req, sock);
+});
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `ws://127.0.0.1:${server.address().port}/`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,7 +33,7 @@ async function player(name) {
     for (const w of [...p.waiters]) if (w.test(m)) { p.waiters.splice(p.waiters.indexOf(w), 1); w.done(m); }
   };
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-  p.send = (o) => ws.send(JSON.stringify(o));
+  p.send = (o) => ws.send(JSON.stringify(['create', 'hello', 'quick'].includes(o.t) && !('build' in o) ? { ...o, build: BUILD } : o));
   p.wait = (test, ms = 5000) => new Promise((done, fail) => {
     const old = p.got.find(test); if (old) return done(old);
     const w = { test, done: (m) => { clearTimeout(w.t); done(m); } };
@@ -147,6 +154,16 @@ await test("the room's Mods setting: Quick Race, Ready, and a change after Ready
   b.since(); b.send({ t: 'me', mods: true });                    // Mods switched on after Ready
   await b.wait((m) => m.t === 'me' && m.id === b.id && m.ready === false);
   check(true, 'unready after switching Mods on');
+});
+
+await test('another game build is refused on Create, Join and Quick Race', async (mk) => {
+  const [a, b] = [await mk('Anna'), await mk('Bert')];
+  await a.welcome({ t: 'create', room: { name: 'ok', listed: true }, name: 'Anna', mods: false });
+  for (const msg of [{ t: 'create', room: { name: 'x', listed: false }, name: 'Bert' }, { t: 'hello', room: a.room, name: 'Bert', mustExist: true }, { t: 'quick', name: 'Bert' }]) {
+    b.since(); b.send({ ...msg, build: 'other:11111111' });
+    const e = await b.wait((m) => m.t === 'error' || m.t === 'welcome');
+    check(e.t === 'error' && e.code === 'version', `${msg.t} with another build: ${e.t} ${e.code || ''}`);
+  }
 });
 
 // net.js: a launch reaches the page once, live or from the room a reconnect brings back
