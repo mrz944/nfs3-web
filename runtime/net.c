@@ -392,21 +392,37 @@ void net_frame(void) {
  * later in a settled race, up to 750 ms in its first seconds (solo: ~30); players felt it as a
  * sluggish car.
  * With smoother play every game is the authority for its own car, so the step takes this
- * player's newest controls instead, as a client's own block in the bundles already does
- * (sync_in); what the others get is unchanged. RT_OWN_NEWEST=0 turns it off. */
+ * player's newest steering and pedals (bytes 0-2) instead, as a client's own block in the
+ * bundles already does (sync_in); what the others get is unchanged.
+ * The buttons (byte 3: the game fires gear shifts and the like on a press, 0x48f6a0) can't skip
+ * ahead like that: a tap that starts and ends inside the skipped samples would be lost. They
+ * follow their own cursor through the samples instead, one change per step, in order: every tap
+ * arrives once, two taps stay two, and they catch up with the newest within a step or two.
+ * RT_OWN_NEWEST=0 turns it all off. */
+static struct { int ok; uint32_t at; uint8_t had; } own_btn;   /* the buttons: given up to sample `at`, as `had` */
+static uint8_t own_buttons(uint32_t ring, uint32_t n) { return RD8(ring + 4u * (n & 0x7fu) + 3u); }
 int net_take_controls(CPU *c) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RT_OWN_NEWEST"); on = !e || atoi(e) != 0; }
-    if (!on || !sync_enabled() || !(am_host || am_client)) return 0;
+    if (!on || !sync_enabled() || !(am_host || am_client)) { own_btn.ok = 0; return 0; }
     uint32_t players = RD32(0x6fd514u), me = RD32(0x6fd4f4u);
-    if (players < 2 || players > 8 || me >= players) return 0;
+    if (players < 2 || players > 8 || me >= players) { own_btn.ok = 0; return 0; }
     uint32_t step = c->r[EAX], newest = RD32(0x7d5718u + 4u * me) - 1u, ahead = newest - step;
     uint32_t ring = 0x7d3714u + 0x200u * me;
-    /* none newer, or not counting along (the newest slot must still be full: +0x1000 its mark).
-     * The ring can be far ahead: a guest whose race started before the host's ran 25 steps
-     * (0.75 s) ahead for the first seconds, and drove that far behind its own presses. */
-    if (ahead == 0 || ahead > 127 || !RD32(ring + 0x1000u + 4u * (newest & 0x7fu))) return 0;
-    WR32(ring + 4u * (step & 0x7fu), RD32(ring + 4u * (newest & 0x7fu)));
+    /* not counting along (the newest slot must still be full: +0x1000 its mark). The ring can be
+     * far ahead: a guest whose race started before the host's ran 25 steps (0.75 s) ahead for the
+     * first seconds, and drove that far behind its own presses. */
+    if (ahead > 127 || !RD32(ring + 0x1000u + 4u * (newest & 0x7fu))) { own_btn.ok = 0; return 0; }
+    /* the cursor is from this race and not past the newest: from the sample before this step on */
+    if (!own_btn.ok || own_btn.at - (step - 1u) > newest - (step - 1u)) {
+        own_btn.ok = 1; own_btn.at = step - 1u; own_btn.had = own_buttons(ring, step - 1u);
+    }
+    uint32_t i = own_btn.at + 1u;
+    while (i != newest + 1u && own_buttons(ring, i) == own_btn.had) i++;
+    if (i == newest + 1u) own_btn.at = newest;                         /* no change waiting */
+    else { own_btn.at = i; own_btn.had = own_buttons(ring, i); }      /* the next change */
+    uint32_t ctl = (RD32(ring + 4u * (newest & 0x7fu)) & 0x00ffffffu) | (uint32_t)own_btn.had << 24;
+    WR32(ring + 4u * (step & 0x7fu), ctl);
     return 0;                                                /* the game takes the step as always */
 }
 
