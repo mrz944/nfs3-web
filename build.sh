@@ -6,6 +6,9 @@
 set -e
 cd "$(dirname "$0")"
 GAME="${1:-game}"
+# gen/ is written here (modules.c; a relift replaces it): never through a link into another
+# checkout (an old staging setup had one; tools/staging.sh setup makes it a copy)
+[ -L gen ] && { echo "gen/ is a link to $(readlink -f gen): run tools/staging.sh setup to make it a copy of its own"; exit 1; }
 SEEDS=""; [ -f build/missing.txt ] && SEEDS="--seeds build/missing.txt"
 # name, pe, base: every module gets a distinct base so lifted addresses never collide
 MODULES="nfs3:nfs3.exe:400000 softtria:drivers/softtri/softtria.dll:b00000 eacsnd:eacsnd.dll:c00000 voodoo2a:drivers/glide3x/voodoo2a.dll:d00000"

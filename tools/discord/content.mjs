@@ -41,10 +41,10 @@ export const CHANNELS = [
   { key: 'community', kind: 'category', name: 'Community' },
   // was: older names, so a rename keeps the channel and its messages
   { key: 'general', kind: 'text', parent: 'community', name: 'general-english', was: ['general'], topic: 'In English: talk about the games, races, old memories. Other languages in #general-international. Bugs go to #bug-reports, ideas to #suggestions.' },
-  { key: 'international', kind: 'text', parent: 'community', name: 'general-international', topic: 'Any language: find racers who speak yours. Bugs go to #bug-reports, ideas to #suggestions.' },
+  { key: 'international', kind: 'text', parent: 'community', name: 'general-international', topic: 'Any language: find players who speak yours. Bugs go to #bug-reports, ideas to #suggestions.' },
   { key: 'help', kind: 'text', parent: 'community', name: 'help', topic: 'Stuck? Say which game, your browser and device, and what you see.' },
 
-  // racing together: find people here, talk while racing in the voice channels (limit: racers per room)
+  // racing together: find people here, talk while racing in the voice channels (limit: players per room)
   { key: 'race', kind: 'category', name: 'Race together', was: ['Voice Channels'] },
   { key: 'lfr', kind: 'text', parent: 'race', name: 'find-a-race', topic: 'Want to race online? Say which game, which track if you like, and when (with your time zone), and post the invite link of your room from the start page. Then hop into a voice channel. Daily race on nfs3.xyz at 20:00 Polish time.' },
   { key: 'lobby', kind: 'voice', parent: 'race', name: 'Lobby', was: ['General'] },
@@ -102,7 +102,7 @@ ${siteList}
 - {#bug-reports}: something broken? one post per bug
 - {#suggestions}: ideas for the games and the sites
 - {#changelog}: what changed, follow it for updates
-- {#find-a-race}: find racers for an online race, then talk in the voice channels while you race
+- {#find-a-race}: find players for an online race, then talk in the voice channels while you race
 - {#general-english}: everything else, in English
 - {#general-international}: everything else, in any language
 - {#welcome}: new members arriving`,
@@ -140,13 +140,13 @@ NFS II SE and NFS III have on-screen touch controls: turn the phone sideways. On
 On nfs2se.xyz and nfs3.xyz: turn on *Gamepads and wheels* in Game Settings, press a button on the controller, then Start. Set the buttons up in the game's own controller options.`,
 
 `**How do online races work?**
-Make a room on the start page (or join one) and share the invite link. Everyone clicks Start Game, then picks the game's network (IPX) mode: one player creates the game, the others join it. Each start page has a step-by-step guide. Up to 8 racers per room.
+Make a room on the start page (or join one) and share the invite link. Everyone clicks Start Game, then picks the game's network (IPX) mode: one player creates the game, the others join it. Each start page has a step-by-step guide. Up to 8 players per room.
 
 **Is there a daily race?**
 Yes, on nfs3.xyz at 20:00 Polish time (CET/CEST). The start page shows it, and can notify you 10 minutes before.
 
 **Lap records?**
-nfs2se.xyz and nfs3.xyz list each racer's best lap per track and direction on the start page. Laps driven with mods on don't count.
+nfs2se.xyz and nfs3.xyz list each player's best lap per track and direction on the start page. Laps driven with mods on don't count.
 On nfs3.xyz your name and laps belong to you: change the name any time and your records follow. To race as you on another device, use **Use on another device** under Your name: its 8 words (your passphrase) bring your name and laps there. Your player id, never the passphrase, is in the site's technical logs, so problems you report can be found.
 
 **Where are my saves and settings?**

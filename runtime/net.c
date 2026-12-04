@@ -148,8 +148,17 @@ void net_deliver(const uint8_t src[6], const uint8_t *p, int len) {
  * 6 bytes), then count x (car, 88 bytes). They go to the whole room, and a room can hold
  * two races at once (two hosts, each with its own players: the game keeps their packets
  * apart): states from another race than ours are ignored, or its cars would be pulled to
- * places on another track. */
+ * places on another track.
+ *
+ * Two players are different: the game sends no bundles then. Each machine sends its own
+ * controls packet (06 00 + 4 bytes) straight to the other and waits for the other's, so both
+ * games are held in lockstep by each other. Which one hosts comes from the game (MY_INDEX:
+ * 0 on the host, the player's number on a client), and then the same rules apply: each game
+ * is the authority for its own car, the host for the AI cars, and the steady beat paces the
+ * other player's controls on both machines (a late one gets a stand-in), so a hitch on one
+ * machine no longer freezes the other. */
 #define CAR_TABLE 0x5efac8u
+#define MY_INDEX 0x7a2278u                /* the game's own player number (16 bits): 0 = the host, -2 while joining */
 #define CAR_STATE 0x98u
 #define CAR_BYTES 88
 #define SYNC_PORT 0x7ea5
@@ -157,6 +166,9 @@ static int sync_on = -1;
 static int my_slot = -1;                  /* client: my block in the bundles (learned) */
 static int am_host, am_client;           /* seen: clients' controls coming in / bundles coming in */
 static double last_race_pkt;             /* a bundle or controls packet: a race is on */
+static int duo;                          /* a two-player race: controls packets both ways, no bundles */
+static double my_ctl_t;                  /* when this game last sent its own controls packet */
+static int my_index(void) { return (int16_t)RD16(MY_INDEX); }
 static uint8_t my_ctl[4]; static uint8_t sent_ctl[256][4]; static double sent_t[256];
 static int slot_votes[8], votes_n;
 static double rtt_s = 0.1;               /* host: round trip to the clients (min over recent acks) */
@@ -216,10 +228,12 @@ static uint32_t car_ptr(int k) {
 /* a game packet going out (game thread) */
 static void sync_out(const uint8_t *d, int n) {
     if (!sync_enabled() || !is_dat(d, n)) return;
-    if (n == 16 && d[10] == 0x06) {          /* my controls (I'm a client) */
+    if (n == 16 && d[10] == 0x06) {          /* my controls (a client; or either player of two) */
         pthread_mutex_lock(&sync_mu);
-        memcpy(my_ctl, d + 12, 4); memcpy(sent_ctl[d[6]], d + 12, 4); sent_t[d[6]] = tnow();
-        am_client = 1; last_race_pkt = tnow();
+        double now = tnow();
+        memcpy(my_ctl, d + 12, 4); memcpy(sent_ctl[d[6]], d + 12, 4); sent_t[d[6]] = now;
+        my_ctl_t = now; last_race_pkt = now;
+        if (my_index() == 0) am_host = 1; else am_client = 1;   /* a host sends its controls only in a two-player race */
         pthread_mutex_unlock(&sync_mu);
     } else if (n == 43 && d[10] == 0x06) {   /* a bundle (I'm the host) */
         bundle_t[d[6]] = tnow();
@@ -230,10 +244,20 @@ static void sync_in(const uint8_t src[6], uint8_t *d, int n) {
     if (!sync_enabled() || !is_dat(d, n)) return;
     pthread_mutex_lock(&sync_mu);
     double now = tnow();
-    if (n == 16 && d[10] == 0x06) {          /* a client's controls: its ack tells the round trip */
-        am_host = 1; last_race_pkt = now;
-        double t = bundle_t[d[7]];
-        if (t > 0 && now - t < 1.0) { double r = now - t; rtt_s = r < rtt_s ? r : rtt_s + (r - rtt_s) * 0.02; }
+    if (n == 16 && d[10] == 0x06) {          /* another player's controls: a client's to the host, or the other of two */
+        last_race_pkt = now;
+        int two = now - my_ctl_t < 1.0;       /* we send ours too: two players */
+        if (two && !duo) { duo = 1; rt_log("net: two-player race, I'm %s (player %d)", my_index() == 0 ? "the host" : "a client", my_index()); }
+        if (my_index() == 0) {                /* the host: the ack tells the round trip */
+            am_host = 1;
+            double t = two ? sent_t[d[7]] : bundle_t[d[7]];
+            if (t > 0 && now - t < 1.0) { double r = now - t; rtt_s = r < rtt_s ? r : rtt_s + (r - rtt_s) * 0.02; }
+        } else if (two) {                     /* a client of two: this is the host */
+            am_client = 1;
+            memcpy(race_host, src, 6); race_host_known = 1;
+            int k = my_index();
+            if (my_slot < 0 && k > 0 && k < 8) { my_slot = k; rt_log("net: smoother play on, my car is %d", my_slot); }
+        }
     } else if (n == 43 && d[10] == 0x06) {   /* a bundle */
         am_client = 1; last_race_pkt = now;
         memcpy(race_host, src, 6); race_host_known = 1;
@@ -245,7 +269,7 @@ static void sync_in(const uint8_t src[6], uint8_t *d, int n) {
             if (hits == 1) slot_votes[hit]++;
             if (++votes_n >= 8) {
                 int best = 1; for (int k = 2; k < 8; k++) if (slot_votes[k] > slot_votes[best]) best = k;
-                if (slot_votes[best] >= 6) { my_slot = best; rt_log("net: smoother play on, my car is %d", my_slot); }
+                if (slot_votes[best] >= 6) { my_slot = best; rt_log("net: smoother play on, my car is %d (the game's player %d)", my_slot, my_index()); }
                 memset(slot_votes, 0, sizeof slot_votes); votes_n = 0;
             }
         }
@@ -293,7 +317,7 @@ void net_frame(void) {
     if (now - last_race_pkt > 0.5) {
         if (now - last_race_pkt > 5.0 && (am_host || am_client)) {   /* race over: learn again next time */
             pthread_mutex_lock(&sync_mu);
-            my_slot = -1; am_host = am_client = 0; race_host_known = 0; memset(human_seen, 0, sizeof human_seen); memset(sent_t, 0, sizeof sent_t);
+            my_slot = -1; am_host = am_client = 0; duo = 0; my_ctl_t = 0; race_host_known = 0; memset(human_seen, 0, sizeof human_seen); memset(sent_t, 0, sizeof sent_t);
             pthread_mutex_unlock(&sync_mu);
             pace_log();
         }
@@ -380,7 +404,8 @@ void net_frame(void) {
  * silent longer than pace_standin does the game wait, as it always did.
  *
  * It runs on the clients only (the host's stream is the one with bundles), on that
- * stream only: another player's own numbered messages pass untouched.
+ * stream only: another player's own numbered messages pass untouched. In a two-player
+ * race it runs on both machines, on the other player's stream of controls packets.
  *
  * Numbering: the game sees our own sequence (pq_v), one per packet handed on,
  * stand-ins included, so a stand-in never collides with a real message that
@@ -431,6 +456,11 @@ static int unacked(uint8_t r) { return (pq_unacked[r >> 3] >> (r & 7)) & 1; }
 static void set_unacked(uint8_t r) { pq_unacked[r >> 3] |= (uint8_t)(1 << (r & 7)); }
 static void clr_unacked(uint8_t r) { pq_unacked[r >> 3] &= (uint8_t)~(1 << (r & 7)); }
 static int is_bundle(const uint8_t *p, int len) { return len == 47 && p[14] == 0x06; }
+static int is_ctl(const uint8_t *p, int len) { return len == 20 && p[14] == 0x06; }    /* one player's controls */
+static int pq_duo;                        /* the stream is the other player's controls (two players), not bundles */
+static int is_beat(const uint8_t *p, int len) { return pq_duo ? is_ctl(p, len) : is_bundle(p, len); }
+/* a stream that may start here: the host's bundles, or (two players: we send ours) the other's controls */
+static int starts_stream(const uint8_t *p, int len) { return is_bundle(p, len) || (is_ctl(p, len) && tnow() - my_ctl_t < 1.0); }
 static void pace_reset(void) { memset(pq, 0, sizeof pq); pq_on = 0; pq_last_len = 0; pq_head = 0; pq_stalled = 0; pq_rate_on = 0; }
 /* r: does the host's number follow on from the ones we had (or is it a new connection)? */
 static int follows(uint8_t r) { return ((r - pq_rlast) & 0x7f) < 64; }
@@ -504,12 +534,23 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
         if (e) { double b = atof(e); const char *c = strchr(e, ':'); if (b <= 0) pace_on = 0; else { pace_buf = b / 1000; if (c) pace_standin = atof(c + 1) / 1000; } }
         if (pace_on) rt_log("net: steady beat on, %.0f ms in hand, stand-ins for up to %.0f ms", pace_buf * 1000, pace_standin * 1000);
     }
+    if (len >= 8 && p[4] == 0xEA && (!memcmp(p + 5, "bye", 3) || !memcmp(p + 5, "add", 3))) {
+        /* the player whose numbers we translate leaves or joins again (two players: the host
+         * translates the client's too): its numbers start afresh, as in pace_out */
+        pthread_mutex_lock(&pq_mu);
+        if (tr_on && !memcmp(src, tr_src, 6)) {
+            rt_log("net: steady beat: the other game %s, its numbers afresh", p[5] == 'b' ? "leaves" : "joins again");
+            tr_on = 0; pace_reset();
+        }
+        pthread_mutex_unlock(&pq_mu);
+        return 0;
+    }
     if (!pace_on || !sync_enabled() || len > MAXPKT + 4 || !is_dat(p + 4, len - 4) || p[9] == 0 || !memcmp(src, self_node, 6)) return 0;
     /* only the host's stream, from its first bundle on (so never on the host itself, and never
      * another player's own numbered messages), and between races the host whose numbers the
-     * game has from us (translating) */
+     * game has from us (translating). Two players: the other's controls (starts_stream). */
     uint8_t r = SEQ(p[10]); double now = tnow();
-    int bundle = is_bundle(p, len);
+    int bundle = starts_stream(p, len);                                     /* (or, of two players, the other's controls) */
     pthread_mutex_lock(&pq_mu);
     int stream = pq_on && now - pq_arrival <= 2.0, ours = tr_on && !memcmp(src, tr_src, 6);
     if (stream ? memcmp(src, pq_src, 6) != 0 : !bundle && !ours) { pthread_mutex_unlock(&pq_mu); return 0; }
@@ -517,13 +558,13 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
         tr_on = 0; pthread_mutex_unlock(&pq_mu); return 0;
     }
     static int started; if (!started) { started = 1; pthread_t t; pthread_create(&t, NULL, pace_main, NULL); }
-    if (bundle && !stream) pace_start(r, now, src);                        /* a new stream */
+    if (bundle && !stream) { pace_start(r, now, src); pq_duo = !is_bundle(p, len); }   /* a new stream */
     trace_pkt("in>", src, (uint16_t)(p[0] << 8 | p[1]), (uint16_t)(p[2] << 8 | p[3]), p + 4, len - 4);
     if (bundle || stream) pq_arrival = now;
     if (seen(r)) { pstat.dup++; pthread_mutex_unlock(&pq_mu); return 1; }  /* resent: we had it (or a stand-in did) */
     set_seen(r); set_unacked(r); clr_seen(SEQ(r + 64));
     if (((p[11] - pq_last_ack) & 0x7f) < 64 || !pstat.real) pq_last_ack = SEQ(p[11]);
-    if (!is_bundle(p, len)) {                                                /* a reliable message: on it goes, with our next number */
+    if (!is_beat(p, len)) {                                                  /* a reliable message: on it goes, with our next number */
         uint8_t out[MAXPKT + 4]; memcpy(out, p, (size_t)len);
         if (((r - pq_rlast) & 0x7f) < 64) pq_rlast = r;
         renumber(out, len); pstat.msgs++;
@@ -554,6 +595,17 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
 }
 /* a packet out to the host: the game's ack names our number; the host wants its own */
 static void pace_out(const uint8_t *dst, uint8_t *d, int n) {
+    /* this game leaves its game ("bye") or joins one ("add"): a new connection, whose numbers the
+     * host starts afresh. Kept translating, they could follow on from the race before's and get
+     * our numbers, which the game takes for ones it already had (the online room's next race:
+     * a client that left and joined again never got into the host's lobby). */
+    if (n >= 4 && d[0] == 0xEA && (!memcmp(d + 1, "bye", 3) || !memcmp(d + 1, "add", 3))) {
+        pthread_mutex_lock(&pq_mu);
+        if (tr_on || pq_on) rt_log("net: steady beat: this game %s, the host's numbers afresh", d[1] == 'b' ? "leaves its game" : "joins a game");
+        tr_on = 0; pace_reset();
+        pthread_mutex_unlock(&pq_mu);
+        return;
+    }
     if (!tr_on || memcmp(dst, tr_src, 6) || !is_dat(d, n)) return;
     uint8_t ack = pq_vmap[SEQ(d[7])];                /* what the game means, in the host's numbers */
     pthread_mutex_lock(&pq_mu);
@@ -608,8 +660,11 @@ static void deliver_now(const uint8_t src[6], const uint8_t *p, int len) {
  * direct WebRTC link go through two rings in this memory to a Web Worker that owns its own
  * relay socket, so they never wait for the busy main thread. Each record: u32 len, then
  * [node 6][packet]. Out: game threads -> worker (the worker sleeps on `head`). In: worker ->
- * net_in_main() below (sleeps on `head`). Packets still go to the main thread as well; it sends
- * only to peers with an open direct link, the worker only to the others. */
+ * net_in_main() below (sleeps on `head`). The worker also owns the direct links where the
+ * browser lets the page hand it the data channels. The page names the peers it still sends to
+ * itself (rt_net_page_peers: a direct link it kept, or the relay while the worker's socket is
+ * down), and only packets for those go to the main thread as well, so a race whose links all
+ * sit in the worker never wakes the page for a packet. */
 #define NRING (256u << 10)
 typedef struct { volatile uint32_t head, tail; uint32_t cap, dropped; uint8_t data[NRING]; } NetRing;
 static NetRing ring_out = { 0, 0, NRING, 0 }, ring_in = { 0, 0, NRING, 0 };
@@ -649,8 +704,36 @@ EMSCRIPTEN_KEEPALIVE uint32_t *rt_net_worker(int on) {
     rt_log("net: network worker %s", on ? "on" : "off");
     return addr;
 }
+/* the peers the page sends to itself while the worker is on (page_n < 0: all of them) */
+static uint8_t page_nodes[16][6]; static int page_n = -1;
+static uint32_t page_skipped;               /* packets the main thread no longer saw */
+EMSCRIPTEN_KEEPALIVE void rt_net_page_peers(const char *hexlist) {   /* 12 hex digits each, or NULL: all */
+    pthread_mutex_lock(&out_mu);
+    if (!hexlist) page_n = -1;
+    else {
+        int n = 0;
+        for (const char *s = hexlist; n < 16 && strlen(s) >= 12; s += 12, n++)
+            for (int i = 0; i < 6; i++) { unsigned v = 0; sscanf(s + 2 * i, "%2x", &v); page_nodes[n][i] = (uint8_t)v; }
+        page_n = n;
+    }
+    pthread_mutex_unlock(&out_mu);
+}
+EMSCRIPTEN_KEEPALIVE uint32_t rt_net_page_skipped(void) { return page_skipped; }
+static int page_wants(const uint8_t dst[6]) {          /* under out_mu */
+    if (page_n < 0) return 1;
+    if (!memcmp(dst, BCAST, 6)) return page_n > 0;
+    for (int i = 0; i < page_n; i++) if (!memcmp(page_nodes[i], dst, 6)) return 1;
+    return 0;
+}
 static void transport_send(const uint8_t dst[6], const uint8_t *pkt, int len) {
-    if (use_worker) { pthread_mutex_lock(&out_mu); ring_put(&ring_out, dst, pkt, len); pthread_mutex_unlock(&out_mu); }
+    if (use_worker) {
+        pthread_mutex_lock(&out_mu);
+        ring_put(&ring_out, dst, pkt, len);
+        int page = page_wants(dst);
+        if (!page) page_skipped++;
+        pthread_mutex_unlock(&out_mu);
+        if (!page) return;
+    }
     uint8_t *b = malloc((size_t)len + 6);
     memcpy(b, dst, 6); memcpy(b + 6, pkt, (size_t)len);
     MAIN_THREAD_ASYNC_EM_ASM({ if (Module.netSend) Module.netSend($0, $1); else _free($0); }, b, len + 6);

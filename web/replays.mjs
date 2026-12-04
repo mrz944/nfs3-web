@@ -2,7 +2,7 @@
 //
 // At the end of every race that isn't online, the game writes replay.rp3 (f_004BD1E0): always
 // 0x296f8 bytes, a copy of the race config (0x20f0 bytes, loaded at 0x6fbb40: track, direction,
-// mirrored, night, weather, laps, the racers and their cars and names) and then the recording.
+// mirrored, night, weather, laps, the players and their cars and names) and then the recording.
 // The page (main.js watchReplay) sees the file change after a race whose laps it sent, and
 // uploads it here with the player key: POST /__replay?race=<id>. It is taken only when that
 // race's laps are this player's and the file's settings are theirs, and kept gzipped in
