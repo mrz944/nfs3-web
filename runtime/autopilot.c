@@ -296,6 +296,17 @@ static uint32_t to_menu(const char *name) {      /* action code 9 with the menu'
     return 9;
 }
 
+/* The game's lobby (mainmult) shown is the right one for this start: as host, a game this one
+ * created (0x7a22da: this machine hosts), under this race's name, of the kind the seats need; as
+ * client, another's game, the one with this race's name. Anything else is the lobby of a race
+ * before (one the room called off, say), which step() leaves first. */
+static int right_lobby(void) {
+    int host = RD16(0x7a22dau) != 0;
+    if (role == 1) return host && (!game_name[0] || !strcmp(hosted_name, game_name)) && !(seats > 2 && !RD32(0x7a22e4u));
+    if (role == 2) return !host && (!game_name[0] || !strcmp(joined_name, game_name));
+    return 0;
+}
+
 /* the step for the shown menu, from inside its tick; returns an action code for the loop (0: none) */
 static void begin(int r, int n, const char *race, int rn);
 void rt_auto_start(int r, int n, const char *race, int rn);
@@ -309,8 +320,8 @@ static uint32_t step(CPU *c, uint32_t menu) {
         if (!step_menu[0] || lobby) apply_me(c);                     /* my car, before the lobby sends it */
         snprintf(step_menu, sizeof step_menu, "%s", m); menu_since = t; tries = 0;
         next_try = t + (!strcmp(m, "ipx") ? 1500 : 400);
-        if (lobby) {
-            if (role <= 2) report(role == 1 ? AUTO_CREATED : AUTO_JOINED);
+        if (lobby && right_lobby()) {                                /* (else: left below, then created or joined anew) */
+            report(role == 1 ? AUTO_CREATED : AUTO_JOINED);
             if (role == 1 && race_spec[0]) apply_race();             /* the host's lobby holds the race; the others get it */
             if (role == 2) next_try = t + 1500;                      /* a moment in the lobby, then ready */
         }
@@ -394,12 +405,13 @@ static uint32_t step(CPU *c, uint32_t menu) {
         rt_log("auto: leave my old game (%s)", role == 3 ? "not in the next race" : role == 2 ? "another player hosts" : renamed ? "the next race's game has its own name" : "more players");
         return 4;
     }
-    /* another's lobby, from a race the room called off: the next race's game has another name;
-     * or the page says this player isn't in the next race. Leave it the same way (code 4). */
-    if (lobby && !RD16(0x7a22dau) && (role == 3 || (role == 2 && game_name[0] && strcmp(joined_name, game_name)))) {
+    /* another's lobby, from a race the room called off: this player hosts the next race (it creates
+     * that one's game once out of this one), or the next race's game has another name; or the page
+     * says this player isn't in the next race. Leave it the same way (code 4). */
+    if (lobby && !RD16(0x7a22dau) && (role == 1 || role == 3 || (role == 2 && game_name[0] && strcmp(joined_name, game_name)))) {
         if (tries++ >= 3) { rt_log("auto: couldn't leave the old game"); report(AUTO_FAILED); role = -1; return 0; }
         next_try = t + 2000;
-        rt_log("auto: leave the game I joined (%s)", role == 3 ? "not in the next race" : "the next race's game has its own name");
+        rt_log("auto: leave the game I joined (%s)", role == 1 ? "I host the next race" : role == 3 ? "not in the next race" : "the next race's game has its own name");
         return 4;
     }
     if (lobby && role == 2) {                       /* client: ready */
