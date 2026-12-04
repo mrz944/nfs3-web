@@ -276,7 +276,6 @@ await test('another game build is refused on Create, Join and Quick Race', async
   }
 });
 
-// net.js: a launch reaches the page once, live or from the room a reconnect brings back
 await test('a launch missed while reconnecting starts once, and one already handled does not again', async () => {
   const n = new Net(); n.send = () => {};
   const seen = [];
@@ -325,6 +324,52 @@ await test("net.js: the autopilot's word lost while away goes again after a resu
   n.lostAt = Date.now() - 1000;                                 // the launch is over: not again
   n.onMessage({ t: 'welcome', resumed: true, id: 'me', token: 't4', info: {}, peers: [], lobby: lobby(0, { ...L, id: 'L2' }) });
   check(!sent.some((o) => o.t === 'auto'), 'sent for another launch');
+});
+
+await test('a guest that never got into the race (45 s fallback) does not hold the room: the race ends and the next countdown starts', async (mk) => {
+  LOBBY.lateMs = 600;
+  const [a, b, c] = [await mk('Anna'), await mk('Bert'), await mk('Carl')];
+  const l = await launched([a, b, c]);
+  const all = [a, b, c], host = all.find((p) => p.id === l.host), rest = all.filter((p) => p !== host);
+  const [inIt, missed] = rest;
+  for (const p of all) p.send({ t: 'state', state: 'game' });
+  missed.send({ t: 'auto', state: 3, launch: l.id });             // joined the game's lobby, the race went without it
+  inIt.send({ t: 'auto', state: AUTO_RACING, launch: l.id });
+  host.send({ t: 'auto', state: AUTO_RACING, launch: l.id });
+  await phase(host, 'racing');
+  host.since();
+  await sleep(700);                                               // past lateMs, both still racing
+  check(!host.got.some((m) => m.t === 'phase' && m.phase === 'waiting'), 'over while both racers still race');
+  host.send({ t: 'state', state: 'lobby' }); inIt.send({ t: 'state', state: 'lobby' });   // both finished, back in the room
+  await phase(host, 'waiting', 3000);
+  await chatHas(host, 'Race over');
+  host.since();
+  host.send({ t: 'me', ready: true }); inIt.send({ t: 'me', ready: true });
+  await phase(host, 'countdown', 3000);
+  check(true, 'next countdown');
+  LOBBY.lateMs = 60e3;
+});
+
+await test('a racer still in the race keeps it going; one whose word comes late within lateMs counts', async (mk) => {
+  LOBBY.lateMs = 800;
+  const [a, b, c] = [await mk('Anna'), await mk('Bert'), await mk('Carl')];
+  const l = await launched([a, b, c]);
+  const all = [a, b, c], host = all.find((p) => p.id === l.host), [slow, still] = all.filter((p) => p !== host);
+  for (const p of all) p.send({ t: 'state', state: 'game' });
+  still.send({ t: 'auto', state: AUTO_RACING, launch: l.id });
+  host.send({ t: 'auto', state: AUTO_RACING, launch: l.id });
+  await phase(host, 'racing');
+  host.since();
+  host.send({ t: 'state', state: 'lobby' }); still.send({ t: 'state', state: 'lobby' });   // the two who said so are done
+  await sleep(300);
+  check(!host.got.some((m) => m.t === 'phase' && m.phase === 'waiting'), 'over while the slow one may still be on its way');
+  slow.send({ t: 'auto', state: AUTO_RACING, launch: l.id });   // its word, late (a slow game, a reconnect)
+  await sleep(800);                                               // past lateMs: it said so, it counts
+  check(!host.got.some((m) => m.t === 'phase' && m.phase === 'waiting'), 'over while a late racer still races');
+  slow.send({ t: 'state', state: 'lobby' });
+  await phase(host, 'waiting', 3000);
+  check(true, 'over once the last racer is back');
+  LOBBY.lateMs = 60e3;
 });
 
 server.close();

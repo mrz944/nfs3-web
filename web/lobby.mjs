@@ -191,13 +191,16 @@ export function pickHost(room, seats) {
   }
   return best?.id ?? seats[0];
 }
-export const LOBBY = { launchMs: 120e3 };     // a launch without a race this long is off (tools/lobbytest.mjs shortens it)
+// launchMs: a launch without a race this long is off; lateMs: how long after the race began a seat
+// that never said its race was loaded may still be on its way into it (tools/lobbytest.mjs shortens both)
+export const LOBBY = { launchMs: 120e3, lateMs: 60e3 };
 let launches = 0;
 function launch(room) {
   const seats = ready(room).map((c) => c.id);
   if (seats.length < 2) { room.phase = 'waiting'; sendPhase(room); return; }
   const host = pickHost(room, seats);
   room.launch = { id: `${Date.now().toString(36)}${(++launches).toString(36)}`, host, seats, race: { ...room.race }, at: Date.now() };
+  room.raced = new Set();                                     // the seats whose game said its race was loaded
   room.phase = 'launch';
   // the autopilot's word from the race before doesn't count for this one (racing, ready)
   for (const id of seats) { const c = room.members.get(id); if (c?.auto) { c.auto = 0; toRoom(room, { t: 'me', id, ...memberView(c) }); } }
@@ -216,7 +219,7 @@ function launch(room) {
 // others race only in its game). Until then the launch can fail: its host gone, fewer than 2
 // players left, one of them with the other Mods setting now, or 2 minutes without a race (the timer in launch()). Then everyone in it is back
 // in the room, not ready.
-export const AUTO_RACING = 5;
+export const AUTO_RACING = 5, AUTO_FAILED = 9;
 export function gameState(room) {
   const l = room.launch, seats = l?.seats || [];
   if (room.phase === 'launch') {
@@ -224,8 +227,28 @@ export function gameState(room) {
     if (seats.length < 2) return raceOver(room, 'The race is off: fewer than 2 players are left in it.');
     const odd = seats.map((id) => room.members.get(id)).find((c) => c && !modsOk(room, c));
     if (odd) return raceOver(room, `The race is off: ${odd.name} has Mods ${odd.mods ? 'on' : 'off'} now. Ready again to race.`);
-    if (room.members.get(l.host).auto === AUTO_RACING) { room.phase = 'racing'; clearTimeout(room.timer); sendPhase(room); }
-  } else if (room.phase === 'racing' && !seats.some((id) => room.members.get(id)?.state === 'game')) raceOver(room, 'Race over: back in the room.');
+    if (room.members.get(l.host).auto === AUTO_RACING) {
+      room.phase = 'racing'; room.racingAt = Date.now(); clearTimeout(room.timer); sendPhase(room);
+      // a seat that hasn't said its race was loaded by then isn't in it: look again
+      room.timer = setTimeout(() => gameState(room), LOBBY.lateMs + 50); room.timer.unref?.();
+    }
+  } else if (room.phase === 'racing' && !seats.some((id) => inRace(room, id))) raceOver(room, 'Race over: back in the room.');
+}
+// Still in the race: a seat whose game said its race was loaded, until that game is back in the
+// room. "In the game" alone isn't enough: a guest that didn't get into the race (the host started
+// without it at the 45 s fallback, or its search found no game) sits in the game's menus, and the
+// room would wait for it forever. One that hasn't said so (yet) counts for LOBBY.lateMs after the
+// race began, a slow game or a word lost to a reconnect, unless its autopilot gave up.
+function inRace(room, id) {
+  const c = room.members.get(id);
+  if (!c || c.state !== 'game') return false;
+  if (room.raced?.has(id)) return true;
+  return c.auto !== AUTO_FAILED && Date.now() - (room.racingAt || 0) < LOBBY.lateMs;
+}
+// a seat's autopilot moved on (relay.mjs 'auto', already checked to be about this launch)
+export function autoWord(room, c, st) {
+  if (st === AUTO_RACING) room.raced?.add(c.id);
+  if (room.phase === 'launch' || room.phase === 'racing') gameState(room);
 }
 function raceOver(room, text) {
   clearTimeout(room.timer);

@@ -35,7 +35,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as createTcpServer } from 'node:net';
 import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { addChat, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberLeft, memberView, modsOk, raceChanged, raceResults, recount, roomRace, say, sendPhase, stopTimers } from './lobby.mjs';
+import { addChat, autoWord, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberLeft, memberView, modsOk, raceChanged, raceResults, recount, roomRace, say, sendPhase, stopTimers } from './lobby.mjs';
 
 const rooms = new Map();         // code -> Room
 const watchers = new Set();      // clients looking at the room browser
@@ -385,7 +385,7 @@ class Client {
       if (!Number.isInteger(st) || st < 0 || st > 9 || st === this.auto) return;
       this.auto = st;
       for (const c of this.room.members.values()) if (c !== this) c.json({ t: 'auto', id: this.id, state: st });
-      if (this.room.phase === 'launch') gameState(this.room);
+      autoWord(this.room, this, st);
     } else if (m.t === 'results' && this.id) {
       raceResults(this.room, this, m);
     } else if (m.t === 'chat' && this.id) {
