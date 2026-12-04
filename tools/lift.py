@@ -54,6 +54,7 @@ FENCE_BEFORE = {
 HOOK_ENTRY = {
     "nfs3": {
         0x4A90A0: "game_auto_gearbox",   # the automatic gearbox (runtime/game.c)
+        0x4C67A0: "net_take_controls",   # a step's controls: online, this player's newest (runtime/net.c)
     },
 }
 

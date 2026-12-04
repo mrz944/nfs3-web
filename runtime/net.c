@@ -382,6 +382,34 @@ void net_frame(void) {
     pthread_mutex_unlock(&sync_mu);
 }
 
+/* ------------------------------------------------------- own controls at once
+ * The race loop takes a step's controls (0x4c67a0, eax = the step) when every player's are in:
+ * the input thread files this player's own in its ring as it reads them (0x7d3714, 128 slots of
+ * 4 bytes, 0x200 apart per player, 0x6fd4f4 the local player, the count written per player at
+ * 0x7d5718; slot n holds step n), the others' come over the network. So a press waited in the
+ * ring for the others' controls of the same step: their trip here plus the steady beat's buffer.
+ * Measured natively (two players, 25 ms each way): a press reached the guest's car 90-120 ms
+ * later in a settled race, up to 750 ms in its first seconds (solo: ~30); players felt it as a
+ * sluggish car.
+ * With smoother play every game is the authority for its own car, so the step takes this
+ * player's newest controls instead, as a client's own block in the bundles already does
+ * (sync_in); what the others get is unchanged. RT_OWN_NEWEST=0 turns it off. */
+int net_take_controls(CPU *c) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RT_OWN_NEWEST"); on = !e || atoi(e) != 0; }
+    if (!on || !sync_enabled() || !(am_host || am_client)) return 0;
+    uint32_t players = RD32(0x6fd514u), me = RD32(0x6fd4f4u);
+    if (players < 2 || players > 8 || me >= players) return 0;
+    uint32_t step = c->r[EAX], newest = RD32(0x7d5718u + 4u * me) - 1u, ahead = newest - step;
+    uint32_t ring = 0x7d3714u + 0x200u * me;
+    /* none newer, or not counting along (the newest slot must still be full: +0x1000 its mark).
+     * The ring can be far ahead: a guest whose race started before the host's ran 25 steps
+     * (0.75 s) ahead for the first seconds, and drove that far behind its own presses. */
+    if (ahead == 0 || ahead > 127 || !RD32(ring + 0x1000u + 4u * (newest & 0x7fu))) return 0;
+    WR32(ring + 4u * (step & 0x7fu), RD32(ring + 4u * (newest & 0x7fu)));
+    return 0;                                                /* the game takes the step as always */
+}
+
 /* ------------------------------------------------------------- steady beat
  * The game runs in lockstep: a client advances its whole simulation, and so its
  * picture, only when the next bundle from the host arrives, about every 31 ms,
