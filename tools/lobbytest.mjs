@@ -433,6 +433,31 @@ await test('results keep the order of the races: a late report from the race bef
   check((await shown(b))?.launch === four.id, 'the new race then replaces it');
 });
 
+await test('net.js: an invite followed before the build is known waits for it and joins once', async () => {
+  const n = new Net(); const sent = [];
+  n.connect = () => Promise.resolve(); n.iceWait = () => Promise.resolve(); n.send = (o) => sent.push(o);
+  const a = n.join('room1', 'me', '', false), b = n.join('room1', 'me', '', false);   // page start + hashchange
+  await sleep(50);
+  check(sent.length === 0, `sent before the build was known: ${JSON.stringify(sent)}`);
+  n.setBuild('2026-12-04T00:00:00Z:abcdef12');
+  await sleep(50);
+  const hellos = sent.filter((o) => o.t === 'hello');
+  check(hellos.length === 1 && hellos[0].build === '2026-12-04T00:00:00Z:abcdef12' && hellos[0].room === 'room1', `requests: ${JSON.stringify(sent)}`);
+  n.onMessage({ t: 'welcome', id: 'me', room: 'room1', info: {}, token: 't', peers: [] });
+  const [ra, rb] = await Promise.allSettled([a, b]);
+  check(ra.status === 'fulfilled' && rb.status === 'fulfilled', `joins: ${ra.status} ${rb.status}`);
+  check(!n.pending, 'a request still marked on its way');
+  // the page has no build: the request fails, nothing goes out, nothing stays pending
+  const m = new Net(); const out = [];
+  m.connect = () => Promise.resolve(); m.iceWait = () => Promise.resolve(); m.send = (o) => out.push(o);
+  const c = m.quick('me', {}, false);
+  m.noBuild(new Error('no build'));
+  const rc = await Promise.allSettled([c]);
+  check(rc[0].status === 'rejected' && out.length === 0 && !m.pending && !m.waiting, `without a build: ${rc[0].status}, sent ${out.length}`);
+  const d = await Promise.allSettled([m.create({ name: 'x' }, 'me', false)]);      // and later requests fail at once
+  check(d[0].status === 'rejected' && out.length === 0, 'a later request went out without a build');
+});
+
 server.close();
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

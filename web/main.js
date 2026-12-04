@@ -2513,11 +2513,14 @@ async function init() {
     status('');
   }
   holdTab();
-  try { buildInfo = await (await fetch('dist/build-info.json', { cache: 'no-cache' })).json(); } catch {
+  try { buildInfo = await (await fetch('dist/build-info.json', { cache: 'no-cache' })).json(); } catch {}
+  if (!buildInfo?.built || !buildInfo?.exe_sha256) {
+    net.noBuild(new Error('This page has no game build to play online with: reload the page.'));
     status('No recompiled build found in web/dist. Run ./build-web.sh first.', true); return;
   }
-  // rooms only take players of the same build (different builds desync in a race)
-  net.build = `${buildInfo.built || ''}:${(buildInfo.exe_sha256 || '').slice(0, 8)}`;
+  // rooms only take players of the same build (different builds desync in a race); room requests
+  // made before this wait for it (net.js request)
+  net.setBuild(`${buildInfo.built}:${buildInfo.exe_sha256.slice(0, 8)}`);
   log('build', buildInfo.built || '?');
   const modsUi = setupMods({ gameRoot: () => gameDir(), log, hasGame }).catch((e) => log('mods:', e.message));
   const refresh = async () => {

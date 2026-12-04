@@ -77,6 +77,9 @@ export class Net extends EventTarget {
     this.rooms = [];             // room browser
     this.waiting = null;         // pending create/join: { resolve, reject }
     this.build = '';             // the page's game build: rooms only take members of their own build
+    this.buildError = null;      // ...or why there is none (setBuild / noBuild, from the page's build-info.json)
+    this.buildWaiters = [];      // room requests made before it was known
+    this.pending = null;         // the room request on its way: { key, promise }
     this.token = null;           // lets the network worker's socket speak for us (relay.mjs attach)
     this.useWorker = false;      // the network worker (net-worker.js) carries the packets, see startWorker()
     this.worker = null; this.workerOn = false; this.workerRelay = false; this.canTransfer = null;
@@ -226,19 +229,38 @@ export class Net extends EventTarget {
       this.emit('status');
     }
   }
+  // the game build, once the page has read it (the relay only lets a page of its own build in)
+  setBuild(b) { this.build = b; this.buildError = null; for (const w of this.buildWaiters.splice(0)) w.ok(b); }
+  noBuild(err) { this.buildError = err; for (const w of this.buildWaiters.splice(0)) w.no(err); }
+  buildWait() {
+    if (this.build) return Promise.resolve(this.build);
+    if (this.buildError) return Promise.reject(this.buildError);
+    return new Promise((ok, no) => this.buildWaiters.push({ ok, no }));
+  }
+  // A room request (create, join, Quick Race) goes out once the build is known: one sent before
+  // carried none, and the relay turned a good invite away as an old version. The same request again
+  // while one is on its way (an invite link followed twice at start-up) gets the one on its way.
   request(msg) {
     if (this.id) return Promise.reject(new Error('Already in a room.'));
-    return this.connect().then(() => Promise.all([this.iceWait(), this.player?.()])).then(([, who]) => new Promise((resolve, reject) => {
+    const key = JSON.stringify(msg);
+    if (this.pending?.key === key) return this.pending.promise;
+    const promise = this.buildWait().then((build) => this.connect().then(() => Promise.all([this.iceWait(), this.player?.()])).then(([, who]) => new Promise((resolve, reject) => {
+      if (this.id) { reject(new Error('Already in a room.')); return; }
       this.waiting = { resolve, reject };
-      this.send(who ? { ...msg, ...who } : msg);
+      this.send({ ...msg, build, ...(who || {}) });
       setTimeout(() => { if (this.waiting?.resolve === resolve) { this.waiting = null; reject(new Error('The online server did not answer.')); } }, 8000);
-    }));
+    })));
+    const p = { key, promise };
+    this.pending = p;
+    const done = () => { if (this.pending === p) this.pending = null; };
+    promise.then(done, done);
+    return promise;
   }
   // mods: this browser's Mods setting (a room made here races with it)
-  create(room, name, mods) { return this.request({ t: 'create', room, name, mods: !!mods, build: this.build }); }
-  join(code, name, password, mods) { return this.request({ t: 'hello', room: code, name, password, mustExist: true, mods: !!mods, build: this.build }); }
+  create(room, name, mods) { return this.request({ t: 'create', room, name, mods: !!mods }); }
+  join(code, name, password, mods) { return this.request({ t: 'hello', room: code, name, password, mustExist: true, mods: !!mods }); }
   // Quick Race: the server picks the fullest waiting room we can join, or makes one with this race
-  quick(name, race, mods) { return this.request({ t: 'quick', name, race, mods: !!mods, build: this.build }); }
+  quick(name, race, mods) { return this.request({ t: 'quick', name, race, mods: !!mods }); }
   leave() { this.send({ t: 'leave' }); this.lostAt = 0; this.dropRoom(); this.emit('status'); }
   // ---- the room as the race's lobby (lobby.mjs)
   setLobby(l) {
