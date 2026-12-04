@@ -1805,13 +1805,22 @@ function setupOnline() {
   const room = setupRoom({
     net, $, el, flagged, pingClass, myName, gameDir, message, log,
     gameReady: () => gameHere,
-    modsOn: async () => (await moddedPaths(await gameDir())).size > 0,
+    // a game that is running has the Mods it started with (switching them counts from the next Start)
+    modsOn: async () => (gameStarted ? modsOn : (await moddedPaths(await gameDir())).size > 0),
     gameRunning: () => gameStarted && !parked,
   });
   // the countdown ran out and this player is in the race: start the game (the game's own menus
   // still connect it, with the badge saying who hosts, until the automatic start is in)
-  net.addEventListener('launch', (e) => {
+  net.addEventListener('launch', async (e) => {
     const l = e.detail, r = l.race || {};
+    // the room races with its Mods setting: this player's game has to have it (a running game has
+    // the one it started with; else what is installed once a switch in progress is done). Not so:
+    // the room hears this player's setting, which calls the launch off (lobby.mjs gameState).
+    if (net.lobby?.mods != null) {
+      const have = gameStarted ? modsOn : await modsSettled().then(modsHere);
+      if (net.lobby?.launch?.id !== l.id) return;                  // off meanwhile
+      if (have !== net.lobby.mods) { log(`online: Mods are ${have ? 'on' : 'off'} here, ${net.lobby.mods ? 'on' : 'off'} in the room: not starting`); net.setMe({ mods: have, ready: false }); return; }
+    }
     log(`online: the room starts the race, host ${l.host === net.id ? 'me' : net.peers.get(l.host)?.name}`);
     // the game's autopilot walks its menus with this (runtime/autopilot.c)
     // the game's list positions (runtime/autopilot.c): class A, B, C, unlimited; none, one, full

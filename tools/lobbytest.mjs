@@ -54,7 +54,7 @@ const chatHas = (p, text, ms) => p.wait((m) => m.t === 'chat' && m.line?.text?.i
 // a room of the given players (the first makes it), everyone ready, the owner starts at once
 async function launched(ps, opts = {}) {
   await ps[0].welcome({ t: 'create', room: { name: 'test', listed: opts.listed ?? false }, name: ps[0].name, mods: opts.mods });
-  for (const p of ps.slice(1)) await p.welcome({ t: 'hello', room: ps[0].room, name: p.name, mustExist: true });
+  for (const p of ps.slice(1)) await p.welcome({ t: 'hello', room: ps[0].room, name: p.name, mustExist: true, mods: opts.mods });
   if (opts.ready === false) return;
   for (const p of ps) { p.since(); p.send({ t: 'me', ready: true }); }
   await phase(ps[0], 'countdown');
@@ -217,6 +217,53 @@ await test("the room's Mods setting: Quick Race, Ready, and a change after Ready
   b.since(); b.send({ t: 'me', mods: true });                    // Mods switched on after Ready
   await b.wait((m) => m.t === 'me' && m.id === b.id && m.ready === false);
   check(true, 'unready after switching Mods on');
+});
+
+await test('each way into a room takes the Mods setting the page came with, also on a socket used before', async (mk) => {
+  const [a, b, q] = [await mk('Anna'), await mk('Bert'), await mk('Quin')];
+  const own = (w, p) => w.lobby.members[p.id]?.mods;
+  let w = await a.welcome({ t: 'create', room: { name: 'on', listed: false }, name: 'Anna', mods: true });
+  check(own(w, a) === true && w.lobby.mods === true, `Create: ${own(w, a)}, room ${w.lobby.mods}`);
+  w = await b.welcome({ t: 'hello', room: a.room, name: 'Bert', mustExist: true, mods: true });
+  check(own(w, b) === true, `Join with Mods on: ${own(w, b)}`);
+  b.send({ t: 'leave' }); await sleep(100);
+  await q.welcome({ t: 'create', room: { name: 'off', listed: true }, name: 'Quin', mods: false });
+  w = await b.welcome({ t: 'hello', room: q.room, name: 'Bert', mustExist: true, mods: false });   // the same socket, Mods off now
+  check(own(w, b) === false, `Join again with Mods off: ${own(w, b)}`);
+  b.send({ t: 'me', ready: true });
+  await b.wait((m) => m.t === 'me' && m.id === b.id && m.ready);
+  check(true, 'Ready in the room with Mods off');
+  b.send({ t: 'leave' }); await sleep(100);
+  w = await b.welcome({ t: 'quick', name: 'Bert', mods: true });
+  check(own(w, b) === true && w.room !== q.room, `Quick Race with Mods on: ${own(w, b)}, ${w.room === q.room ? 'the room with them off' : 'another room'}`);
+  b.send({ t: 'leave' }); await sleep(100);
+  w = await b.welcome({ t: 'hello', room: a.room, name: 'Bert', mustExist: true, mods: false });  // an invite link with Mods off
+  check(own(w, b) === false, `Join with Mods off: ${own(w, b)}`);
+  b.since(); b.send({ t: 'me', ready: true });
+  await chatHas(b, 'Mods on');
+  check(!b.got.some((m) => m.t === 'me' && m.id === b.id && m.ready), 'Ready with Mods off in a room with them on');
+});
+
+await test('Mods switched as the countdown runs out: that player is not in the launch', async (mk) => {
+  const [a, b, c] = [await mk('Anna'), await mk('Bert'), await mk('Carl')];
+  await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Anna', mods: false });
+  for (const p of [b, c]) await p.welcome({ t: 'hello', room: a.room, name: p.name, mustExist: true, mods: false });
+  for (const p of [a, b, c]) p.send({ t: 'me', ready: true });
+  await phase(a, 'countdown'); a.send({ t: 'go' });
+  await sleep(2800);                                             // (go: 3 s)
+  c.send({ t: 'me', mods: true });
+  const l = (await phase(a, 'launch', 3000)).launch;
+  check(l.seats.length === 2 && !l.seats.includes(c.id), `the launch has ${l.seats.length} players${l.seats.includes(c.id) ? ', Carl with Mods on among them' : ''}`);
+});
+
+await test('Mods switched by a player in the launch: the launch is off, everyone ready again', async (mk) => {
+  const [a, b] = [await mk('Anna'), await mk('Bert')];
+  await launched([a, b], { mods: false });
+  a.since(); b.send({ t: 'me', mods: true });
+  await phase(a, 'waiting');
+  await chatHas(a, 'Bert has Mods on now');
+  const me = a.got.filter((m) => m.t === 'me' && m.id === a.id).at(-1);
+  check(me && me.ready === false, 'not ready after the launch is off');
 });
 
 await test('another game build is refused on Create, Join and Quick Race', async (mk) => {

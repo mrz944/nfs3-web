@@ -72,7 +72,8 @@ export function setupRoom(d) {
   try { Object.assign(mine, JSON.parse(localStorage.getItem('nfs3.car') || '{}')); } catch {}
   if (mine.pick === undefined && mine.car) { mine.pick = mine.car; mine.pickColor = mine.color; }   // the car the player chose (fixCar)
   const saveMine = () => { try { localStorage.setItem('nfs3.car', JSON.stringify(mine)); } catch {} };
-  let mods = false;
+  let mods = null;                     // this browser's Mods, for the room (null: not looked yet; the page sent it on the way in)
+  let modsBusy = false;                // being switched on or off (mods.js): not Ready until it's done
 
   const L = () => net.lobby;
   const spec = (k) => L()?.spec?.find((s) => s.key === k);
@@ -108,7 +109,7 @@ export function setupRoom(d) {
   async function loadCars() {
     cars = await gameCars(d.gameDir).catch(() => null);
     mods = await d.modsOn().catch(() => false);
-    if (net.id) { fixCar(); net.setMe({ mods, dl: d.gameReady() ? 100 : 0 }); draw(); }
+    if (net.id) { fixCar(); net.setMe({ mods: !!mods, dl: d.gameReady() ? 100 : 0 }); draw(); }
   }
 
   // ---- drawing
@@ -264,9 +265,9 @@ export function setupRoom(d) {
     const btn = $('ready-btn');
     const files = d.gameReady();
     // the room races with its Mods setting (lobby.mjs modsOk): the other one can't be Ready
-    const modsWrong = l.mods != null && !!mods !== l.mods;
-    btn.disabled = !files || modsWrong || (seat && (l.phase === 'launch' || l.phase === 'racing'));
-    btn.textContent = !files ? 'Download the game first' : modsWrong ? `Mods ${l.mods ? 'on' : 'off'} in this room` : seat && l.phase !== 'waiting' && l.phase !== 'countdown' ? 'Racing…' : me.ready ? 'Ready ✓' : (l.phase === 'racing' ? 'Ready for the next race' : 'Ready');
+    const modsWrong = l.mods != null && mods != null && !!mods !== l.mods;
+    btn.disabled = !files || modsBusy || modsWrong || (seat && (l.phase === 'launch' || l.phase === 'racing'));
+    btn.textContent = !files ? 'Download the game first' : modsBusy ? 'Mods are being set up…' : modsWrong ? `Mods ${l.mods ? 'on' : 'off'} in this room` : seat && l.phase !== 'waiting' && l.phase !== 'countdown' ? 'Racing…' : me.ready ? 'Ready ✓' : (l.phase === 'racing' ? 'Ready for the next race' : 'Ready');
     btn.classList.toggle('on', !!me.ready);
     btn.title = modsWrong ? `This room races with Mods ${l.mods ? 'on' : 'off'}. Turn them ${l.mods ? 'on' : 'off'} in Options to race here.` : me.ready ? 'Click to be not ready' : '';
     $('owner-ctl').hidden = !net.isOwner || !(l.phase === 'waiting' || l.phase === 'countdown');
@@ -361,15 +362,17 @@ export function setupRoom(d) {
   net.addEventListener('kicked', () => d.message?.('The room\'s owner removed you from the room.'));
   let wasIn = false;
   net.addEventListener('status', () => {
-    if (net.id && !wasIn) { wasIn = true; fixCar(); net.setMe({ trans: mine.trans, color: mine.color, mods, dl: d.gameReady() ? 100 : 0 }); drawChat(); loadCars(); }
+    if (net.id && !wasIn) { wasIn = true; fixCar(); net.setMe({ trans: mine.trans, color: mine.color, ...(mods == null ? {} : { mods }), dl: d.gameReady() ? 100 : 0 }); drawChat(); loadCars(); }
     if (!net.id) wasIn = false;
   });
   setInterval(() => { if (net.id && L()?.phase === 'countdown') drawBar(); }, 250);
   // the game files arriving (or going) changes Ready and the car list
   let had = d.gameReady();
   setInterval(() => { const h = d.gameReady(); if (h !== had) { had = h; loadCars(); drawBar(); } }, 2000);
-  // Mods switched in Options: the room hears it (Ready may not stand with it)
-  document.addEventListener('nfs3-mods', () => { loadCars(); drawBar(); });
+  // Mods switched in Options: not Ready while they change (the files then are neither), and the
+  // room hears the new setting once it's in (Ready may not stand with it)
+  document.addEventListener('nfs3-mods-busy', () => { modsBusy = true; if (net.id && memberOf(net.id).ready) net.setMe({ ready: false }); drawBar(); });
+  document.addEventListener('nfs3-mods', () => { modsBusy = false; loadCars(); drawBar(); });
   // the chat over the game is there as soon as the game runs online, not only once a line comes in
   net.addEventListener('status', () => { if (!ov && net.id && d.gameRunning()) overlayBox(); });
 

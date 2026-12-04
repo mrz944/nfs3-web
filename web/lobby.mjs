@@ -211,10 +211,10 @@ function launch(room) {
   room.onLaunch?.(room);
 }
 // A member's game started or stopped (relay.mjs 'state'), its autopilot moved on (relay.mjs
-// 'auto'), or a member left. A game that started has only loaded: the race is on once the host's
+// 'auto'), its Mods changed (relay.mjs 'me'), or a member left. A game that started has only loaded: the race is on once the host's
 // autopilot says its race is loaded (runtime/autopilot.c AUTO_RACING; the host's, since the
 // others race only in its game). Until then the launch can fail: its host gone, fewer than 2
-// players left, or 2 minutes without a race (the timer in launch()). Then everyone in it is back
+// players left, one of them with the other Mods setting now, or 2 minutes without a race (the timer in launch()). Then everyone in it is back
 // in the room, not ready.
 export const AUTO_RACING = 5;
 export function gameState(room) {
@@ -222,6 +222,8 @@ export function gameState(room) {
   if (room.phase === 'launch') {
     if (!room.members.has(l.host)) return raceOver(room, 'The race is off: its host left.');
     if (seats.length < 2) return raceOver(room, 'The race is off: fewer than 2 players are left in it.');
+    const odd = seats.map((id) => room.members.get(id)).find((c) => c && !modsOk(room, c));
+    if (odd) return raceOver(room, `The race is off: ${odd.name} has Mods ${odd.mods ? 'on' : 'off'} now. Ready again to race.`);
     if (room.members.get(l.host).auto === AUTO_RACING) { room.phase = 'racing'; clearTimeout(room.timer); sendPhase(room); }
   } else if (room.phase === 'racing' && !seats.some((id) => room.members.get(id)?.state === 'game')) raceOver(room, 'Race over: back in the room.');
 }

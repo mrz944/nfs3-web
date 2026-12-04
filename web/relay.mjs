@@ -219,9 +219,11 @@ class Client {
     if (players.nameState(name).state === 'taken') { this.fail('name', `${name} is another player's name. Reload the page, or pick another name.`); return false; }
     return true;
   }
-  enter(room, name) {
+  // mods: the Mods setting the page came in with (also on this socket after another room)
+  enter(room, name, mods) {
     this.room = room; this.name = this.playerName || cleanName(name) || 'Player'; this.id = newId(room); this.state = 'lobby';
     this.ready = false; this.auto = 0;        // a new room (also on this socket after another one): Ready again there
+    this.mods = mods === true;
     this.token = randomBytes(12).toString('hex'); tokens.set(this.token, this);
     const peers = [...room.members.values()].map((c) => ({ id: c.id, name: c.name, state: c.state, cc: c.cc }));
     room.members.set(this.id, this);
@@ -250,7 +252,7 @@ class Client {
       if (rooms.size >= LIMIT.rooms) return this.fail('busy', 'The server is full right now. Try again in a few minutes.');
       const room = newRoom(newCode(), m.room || {}, cleanName(m.name) || 'Player', build(m.build));
       if (typeof m.mods === 'boolean') room.mods = m.mods;
-      this.enter(room, m.name);
+      this.enter(room, m.name, m.mods);
       if (room.listed) for (const f of onRoom) try { f(roomInfo(room)); } catch {}
     } else if (m.t === 'quick' && !this.id) {
       // open to us: listed, no password, same game build, room left, not racing (nor anyone in it
@@ -261,13 +263,12 @@ class Client {
         && ![...r.members.values()].some((c) => c.state === 'game')
         && (r.mods != null ? r.mods === mods : [...r.members.values()].every((c) => c.mods == null || !!c.mods === mods));
       const room = [...rooms.values()].filter(open).sort((x, y) => y.members.size - x.members.size || x.created - y.created)[0];
-      this.mods = mods;
-      if (room) { this.enter(room, m.name); return; }
+      if (room) { this.enter(room, m.name, mods); return; }
       if (rooms.size >= LIMIT.rooms) return this.fail('busy', 'The server is full right now. Try again in a few minutes.');
       const name = cleanName(m.name) || 'Player';
       const fresh = newRoom(newCode(), { name: `${name}'s race`, listed: true, max: MAX_ROOM }, name, b);
       changeRace(fresh.race, m.race); fresh.mods = mods;
-      this.enter(fresh, m.name);
+      this.enter(fresh, m.name, mods);
       for (const f of onRoom) try { f(roomInfo(fresh)); } catch {}
     } else if (m.t === 'hello' && !this.id) {
       const code = String(m.room || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32);
@@ -290,7 +291,7 @@ class Client {
           return this.fail('password', m.password ? 'Wrong password.' : 'This room needs a password.');
         }
       }
-      this.enter(room, m.name);
+      this.enter(room, m.name, m.mods);
     } else if (m.t === 'leave') {
       this.gone();
     } else if (m.t === 'attach' && !this.id) {
@@ -339,6 +340,7 @@ class Client {
       }
       for (const c of this.room.members.values()) c.json({ t: 'me', id: this.id, ...memberView(this) });
       if (!!this.ready !== was) { say(this.room, `${this.name} is ${this.ready ? 'ready' : 'not ready'}.`); recount(this.room, this.ready); roomsChanged(); }
+      if ('mods' in out && this.room.phase === 'launch') gameState(this.room);   // a player in the launch with the other Mods now: it's off
     } else if (m.t === 'name' && this.id) {
       // a new name while in the room: a player with a key gets the name its key has now (set over
       // /__name), anyone else the one sent, if it's allowed and not another player's
