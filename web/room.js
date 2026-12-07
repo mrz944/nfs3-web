@@ -113,6 +113,7 @@ export function setupRoom(d) {
   }
 
   // ---- drawing
+  let assistsOpen = false;            // the race's Driving assists box, as the player left it
   const swatch = (c) => el('i', { className: 'swatch', style: `background:${c}` });
   function drawRace() {
     const l = L(); if (!l) return;
@@ -138,7 +139,10 @@ export function setupRoom(d) {
       };
       (s.assist ? assists : main).append(el('label', {}, el('span', { textContent: s.label }), sel));
     }
-    box.append(main, el('details', { className: 'assists' }, el('summary', { textContent: 'Driving assists' }), assists));
+    // open or shut as the player left it: the box is drawn again at every change in the room
+    const more = el('details', { className: 'assists', open: assistsOpen }, el('summary', { textContent: 'Driving assists' }), assists);
+    more.ontoggle = () => { assistsOpen = more.open; };
+    box.append(main, more);
     const owner = l.owner === net.id ? 'You set up the race.' : `${nameOf(l.owner)} sets up the race.`;
     $('race-note').textContent = `${owner} The race starts by itself when the countdown ends, with these settings and each player's own car.`;
   }
