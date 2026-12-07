@@ -530,7 +530,8 @@ const SETTINGS_DEFAULT = { fullscreen: false, fps: false, movies: false, unlock:
   touchSteer: 'buttons', touchSize: 'auto', touchSwap: false, touchGears: false };
 const settings = { ...SETTINGS_DEFAULT };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('nfs3.settings') || '{}')); } catch {}
-const saveSettings = () => { try { localStorage.setItem('nfs3.settings', JSON.stringify(settings)); } catch {} };
+const saveSettings = () => { try { localStorage.setItem('nfs3.settings', JSON.stringify(settings)); } catch {} settingsChanged(); };
+let settingsChanged = () => {};         // the online room hears of them (setupOnline: the game options it shows)
 function setupSettings() {
   document.body.classList.toggle('touchdev', touchDevice());
   const els = [...document.querySelectorAll('[data-set]')];
@@ -1402,6 +1403,7 @@ async function start() {
   log('loading dist/nfs3.js');
   const { default: NFS3 } = await import('./dist/nfs3.js');
   log('instantiating wasm + starting worker pool (cores:', navigator.hardwareConcurrency + ')');
+  gameAids = { instant: !!settings.instant, gears: !!settings.gears, tuning: !!settings.tuning };   // this game's, for the room
   const mod = await NFS3({
     setStatus: (t) => t && log('[emscripten]', t),
     monitorRunDependencies: (n) => log('[emscripten] pending dependencies:', n),
@@ -1618,6 +1620,7 @@ const pingClass = (ms) => (ms < 60 ? 'ping-good' : ms < 130 ? 'ping-ok' : 'ping-
 const savedPass = (code) => { try { return sessionStorage.getItem('nfs3.pass.' + code) || ''; } catch { return ''; } };
 const savePass = (code, pw) => { try { pw ? sessionStorage.setItem('nfs3.pass.' + code, pw) : sessionStorage.removeItem('nfs3.pass.' + code); } catch {} };
 let gameStarted = false;
+let gameAids = null;                   // the game options the running game started with (the room shows them)
 
 // ------------------------------------------------------------------ the player's name
 // "Your name" is the name of this browser's player (players.mjs). While it is typed the server
@@ -1810,8 +1813,11 @@ function setupOnline() {
     gameReady: () => gameHere,
     // a game that is running has the Mods it started with (switching them counts from the next Start)
     modsOn: async () => (gameStarted ? modsOn : (await moddedPaths(await gameDir())).size > 0),
+    // the game options a game takes when it starts: the running game's, else the page's
+    aids: () => gameAids || { instant: !!settings.instant, gears: !!settings.gears, tuning: !!settings.tuning },
     gameRunning: () => gameStarted && !parked,
   });
+  settingsChanged = () => { if (!gameStarted) room.aidsChanged(); };   // a game has the options it started with
   // the countdown ran out and this player is in the race: start the game (the game's own menus
   // still connect it, with the badge saying who hosts, until the automatic start is in)
   net.addEventListener('launch', async (e) => {

@@ -328,6 +328,22 @@ await test('another game build is refused on Create, Join and Quick Race', async
   rmSync(dir, { recursive: true, force: true });
 }
 
+await test("each player's game options reach the room: on joining and when they change", async (mk) => {
+  const [a, b] = [await mk('Anna'), await mk('Bert')];
+  await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Anna' });
+  a.send({ t: 'me', aids: { instant: true, gears: false, tuning: true, extra: 1 } });
+  await a.wait((m) => m.t === 'me' && m.id === a.id);
+  const w = await b.welcome({ t: 'hello', room: a.room, name: 'Bert', mustExist: true });
+  const seen = w.lobby?.members?.[a.id]?.aids;
+  check(seen && seen.instant === true && seen.gears === false && seen.tuning === true && !('extra' in seen), `Bert sees Anna's options on the way in: ${JSON.stringify(seen)}`);
+  b.since(); a.send({ t: 'me', aids: { instant: false, gears: true, tuning: false } });
+  const m = await b.wait((x) => x.t === 'me' && x.id === a.id).catch(() => null);
+  check(m?.aids?.gears === true && m.aids.instant === false, 'and the change');
+  a.send({ t: 'me', aids: 'all of them' });
+  await sleep(200);
+  check(!b.got.some((x) => x.t === 'me' && x.id === a.id && typeof x.aids === 'string'), 'nonsense is not passed on');
+});
+
 await test("the owner picks another player to host, and the launch goes to them", async (mk) => {
   const [a, b] = [await mk('Anna'), await mk('Bert')];
   await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Anna' });

@@ -69,10 +69,12 @@ export function changeMe(c, m) {
   if (typeof m.ready === 'boolean') out.ready = m.ready;
   if (m.dl === null || (Number.isInteger(m.dl) && m.dl >= 0 && m.dl <= 100)) out.dl = m.dl;
   if (typeof m.mods === 'boolean') out.mods = m.mods;
+  // the game options the player races with (the page's Options): shown to the others in the room
+  if (m.aids && typeof m.aids === 'object' && !Array.isArray(m.aids)) out.aids = { instant: m.aids.instant === true, gears: m.aids.gears === true, tuning: m.aids.tuning === true };
   Object.assign(c, out);
   return out;
 }
-export const memberView = (c) => ({ car: c.car || '', trans: c.trans || 'auto', color: c.color || 0, ready: !!c.ready, dl: c.dl ?? null, mods: !!c.mods, auto: c.auto || 0 });
+export const memberView = (c) => ({ car: c.car || '', trans: c.trans || 'auto', color: c.color || 0, ready: !!c.ready, dl: c.dl ?? null, mods: !!c.mods, auto: c.auto || 0, aids: c.aids || null });
 
 // ---------------------------------------------------------------- chat
 const CHAT_KEEP = 50, CHAT_MAX = 200;
