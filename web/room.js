@@ -64,7 +64,8 @@ export async function gameCars(gameDir) {
 
 // ---------------------------------------------------------------- the room
 // deps: net, $, el, flagged(name, cc), pingClass(ms), myName(), gameDir(), gameReady() (the files
-// are here), modsOn() (async), gameRunning(), aids() (the game options raced with), log(...)
+// are here), modsOn() (async), gameRunning(), aids() (the game options raced with), optionTags(aids, manual)
+// (the lap boards' tags for them), log(...)
 export function setupRoom(d) {
   const { net, $, el } = d;
   let cars = null;                    // gameCars()
@@ -174,12 +175,10 @@ export function setupRoom(d) {
     if (l?.pin === id) who.append(el('span', { className: 'tag race', textContent: 'host', title: 'The owner picked this player to host' }));
     if (m.mods) who.append(el('span', { className: 'tag', textContent: 'mods', title: 'Mods are on in this browser' }));
     const col = cars?.[m.car]?.colors?.[m.color];
-    const car = el('span', { className: 'car' }, ...(col ? [swatch(col)] : []), m.car ? `${carName(m.car)} · ${m.trans === 'manual' ? 'Manual' : 'Auto'}` : '…');
-    // the game options this player races with (Options on the page): a line of their own
-    const aids = el('span', { className: 'aids' });
-    if (m.aids?.instant) aids.append(el('span', { className: 'tag aid', textContent: 'instant steering', title: 'Instant steering: the wheels snap to full lock at once' }));
-    if (m.aids?.gears && m.trans !== 'manual') aids.append(el('span', { className: 'tag aid', textContent: 'smart gears', title: 'Smarter automatic gearbox' }));
-    if (m.aids?.tuning) aids.append(el('span', { className: 'tag aid', textContent: 'tuned', title: 'Speedrun tuning: every car tuned as NFS3 speedrunners do' }));
+    // the game options this player races with (Options on the page), tagged as on the lap boards
+    const car = el('span', { className: 'car' }, ...(col ? [swatch(col)] : []),
+      el('span', { className: 'cn', textContent: m.car ? `${carName(m.car)} · ${m.trans === 'manual' ? 'Manual' : 'Auto'}` : '…' }),
+      ...d.optionTags(m.aids || {}, m.trans === 'manual'));
     let link = '';
     if (me) link = net.relayRtt != null ? `server ${Math.round(net.relayRtt)} ms` : '';
     const ping = el('span', { className: 'ping' });
@@ -189,7 +188,7 @@ export function setupRoom(d) {
         el('span', { className: 'muted', textContent: ` ${p.direct ? (p.turn ? 'TURN' : 'direct') : 'server'}` }));
     } else ping.append(el('span', { className: 'muted', textContent: link }));
     const li = el('li', { className: `m-${status[0]}${me ? ' me' : ''}` },
-      el('span', { className: 'light', title: status[1] }), who, el('span', { className: 'st', textContent: status[1] }), car, ping, ...(aids.childNodes.length ? [aids] : []));
+      el('span', { className: 'light', title: status[1] }), who, el('span', { className: 'st', textContent: status[1] }), car, ping);
     if (net.isOwner && !me) {
       const menu = el('details', { className: 'mmenu' }, el('summary', { textContent: '⋯', title: 'Owner' }));
       const pin = el('button', { type: 'button', className: 'small secondary', textContent: l?.pin === id ? 'Let the site pick the host' : 'Make host' });

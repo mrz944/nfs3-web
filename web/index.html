@@ -329,11 +329,10 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   #members .who { grid-area: who; color: #fff; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #members .st { grid-area: st; font-size: 11px; color: var(--muted); text-align: right; }
   #members .m-ready .st { color: var(--ok); } #members .m-racing .st { color: var(--gold); }
-  #members .car { grid-area: car; color: #d0daff; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #members .car { grid-area: car; color: #d0daff; font-size: 11px; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+  #members .car .cn { overflow: hidden; text-overflow: ellipsis; min-width: 0; } #members .car .swatch, #members .car .ltag { flex: none; }   /* the name gives way, not the tags */
   #members .ping { grid-area: ping; font-size: 11px; text-align: right; white-space: nowrap; }
   #members .tag { font-size: 11px; padding: 0 3px; }
-  #members .aids { grid-column: 2 / -1; line-height: 1.6; } #members .aids .tag:first-child { margin-left: 0; }
-  #members .tag.aid { background: transparent; color: #ffc000; box-shadow: inset 0 0 0 1px #a04800; }
   #members li .mmenu { grid-column: 1 / -1; font-size: 11px; } .mmenu summary { cursor: pointer; color: var(--muted); list-style: none; width: max-content; }
   .mmenu div { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
   #chat { display: flex; flex-direction: column; gap: 6px; }

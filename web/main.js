@@ -1828,7 +1828,7 @@ function setupOnline() {
   // the room as the race's lobby: race settings, cars, Ready, countdown, chat (room.js)
   const room = setupRoom({
     net, $, el, flagged, pingClass, myName, gameDir, message, log,
-    gameReady: () => gameHere,
+    gameReady: () => gameHere, optionTags,
     // a game that is running has the Mods it started with (switching them counts from the next Start)
     modsOn: async () => (gameStarted ? modsOn : (await moddedPaths(await gameDir())).size > 0),
     // the game options a game takes when it starts: the running game's, else the page's
@@ -2025,6 +2025,10 @@ const CARS = {
   peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
 };
 const LAP_TAGS = [[128, 'CHT', 'driven with a cheat code on (GOFAST and the like)', 'cht'], [64, 'MOD', 'driven with mods on'], [16, 'IS', 'instant steering'], [32, 'AT', 'smarter automatic gearbox'], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
+const lapTag = ([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'ltag', textContent: t, title });
+const lapTags = (f) => LAP_TAGS.filter(([b]) => f & b).map(lapTag);
+// a room member's game options as the boards tag them (speedrun tuning: not on the boards, same look)
+const optionTags = (a, manual) => [...lapTags((a.instant ? 16 : 0) | (a.gears && !manual ? 32 : 0)), ...(a.tuning ? [lapTag([0, 'TUN', 'speedrun tuning'])] : [])];
 const trackName = (t) => TRACKS[t] || `Track ${t + 1}`;
 const carName = (c) => CARS[c] || String(c).toUpperCase();
 const lapTime = (t) => `${Math.floor(t / 3840)}:${String(Math.floor(t / 64) % 60).padStart(2, '0')}.${String(Math.floor((t % 64) * 100 / 64)).padStart(2, '0')}`;
@@ -2089,7 +2093,7 @@ function setupLaps() {
     $('laps-list').replaceChildren(...(rows.length ? rows.map((r, i) => el('li', { className: mine(r) ? 'me' : '' },
       el('span', { className: 'r', textContent: i + 1 }), el('span', { className: 'n', textContent: r.n }),
       el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
-      el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...LAP_TAGS.filter(([b]) => r.f & b).map(([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'ltag', textContent: t, title })),
+      el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...lapTags(r.f),
         ...(r.rp ? [el('a', { className: 'rpl', href: `__replay/${r.rp}.rp3`, textContent: '▶ replay', title: `The game's replay of ${r.n}'s race: this was lap ${r.lap}${r.laps ? ` of ${r.laps}` : ''}`, onclick: (e) => takeReplay(e, r) })] : []))))
       : [el('li', { className: 'muted', textContent: `No${kind ? ' cheat code or mods' : ''} laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'} yet.${kind ? '' : ' Finish one and it shows here.'}` })]));
     const names = new Set(); for (const b of Object.values(data?.boards || {})) for (const r of b) names.add(r.p || 'n:' + r.n.toLowerCase());
