@@ -35,7 +35,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as createTcpServer } from 'node:net';
 import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { addChat, autoWord, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberLeft, memberView, modsOk, raceChanged, raceResults, recount, roomRace, say, sendPhase, stopTimers } from './lobby.mjs';
+import { addChat, autoWord, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberBack, memberLeft, memberView, modsOk, raceChanged, raceResults, recount, roomRace, say, sendPhase, stopTimers } from './lobby.mjs';
 
 const rooms = new Map();         // code -> Room
 const watchers = new Set();      // clients looking at the room browser
@@ -253,6 +253,7 @@ class Client {
     this.json({ t: 'welcome', id: this.id, room: room.code, info: roomInfo(room), peers, token: this.token, cc: this.cc, lobby: lobbyState(room) });
     for (const c of room.members.values()) if (c !== this) c.json({ t: 'join', id: this.id, name: this.name, cc: this.cc, me: memberView(this) });
     say(room, `${this.name} joined.`);
+    memberBack(room, this);
     console.log(`[relay] ${this.label} joined ${room.code} "${room.name}" as ${this.id} (${this.name}), ${room.members.size}/${room.max}`);
     roomsChanged();
   }

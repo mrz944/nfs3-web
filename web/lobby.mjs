@@ -193,7 +193,8 @@ export function pickHost(room, seats) {
 }
 // launchMs: a launch without a race this long is off; lateMs: how long after the race began a seat
 // that never said its race was loaded may still be on its way into it (tools/lobbytest.mjs shortens both)
-export const LOBBY = { launchMs: 120e3, lateMs: 60e3 };
+// backMs: how long a room keeps its owner's place (owner, picked host) for that player to come back
+export const LOBBY = { launchMs: 120e3, lateMs: 60e3, backMs: 90e3 };
 let launches = 0;
 function launch(room) {
   const seats = ready(room).map((c) => c.id);
@@ -285,6 +286,9 @@ export function raceResults(room, c, m) {
 }
 // a member left: the owner moves on, the countdown is counted again, the race may be over
 export function memberLeft(room, c) {
+  // the owner (or the picked host) who leaves may only be reloading the page (to start the game
+  // with other options, say): the same player back within LOBBY.backMs gets the place again
+  if (c.p && (room.ownerId === c.id || room.pin === c.id)) room.away = { p: c.p, owner: room.ownerId === c.id, pin: room.pin === c.id, until: Date.now() + LOBBY.backMs };
   if (room.pin === c.id) room.pin = null;
   if (room.ownerId === c.id) {
     const next = room.members.values().next().value;
@@ -294,6 +298,16 @@ export function memberLeft(room, c) {
   if (room.launch) { room.launch.seats = room.launch.seats.filter((id) => id !== c.id); if (room.phase === 'racing' || room.phase === 'launch') gameState(room); }
   recount(room);
   if (room.members.size) sendPhase(room);
+}
+// a member came in: the owner or picked host back from a reload (memberLeft) has its place again
+export function memberBack(room, c) {
+  const a = room.away;
+  if (!a || !c.p || a.p !== c.p) return;
+  room.away = null;
+  if (Date.now() > a.until) return;
+  if (a.owner && room.ownerId !== c.id) { room.ownerId = c.id; room.owner = c.name; say(room, `${c.name} runs the room again.`); }
+  if (a.pin && !room.pin) room.pin = c.id;
+  sendPhase(room);
 }
 export function stopTimers(room) { clearTimeout(room.timer); clearTimeout(room.setTimer); }
 // the owner's changes to the race, as one chat line once they stop for a moment

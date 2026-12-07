@@ -276,6 +276,58 @@ await test('another game build is refused on Create, Join and Quick Race', async
   }
 });
 
+// players with keys (players.mjs), in a folder of their own for these tests only
+{
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { randomBytes } = await import('node:crypto');
+  const { createPlayers } = await import('../web/players.mjs');
+  const { setPlayers } = await import('../web/relay.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'lobbytest-players-'));
+  setPlayers(createPlayers(dir, { watch: false }));
+  const key = () => randomBytes(32).toString('hex');
+  await test('an owner who reloads the page (new options for the game) gets the room back', async (mk) => {
+    const ka = key(), kb = key();
+    const [a, b] = [await mk('Ola'), await mk('Piotr')];
+    await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Ola', k: ka });
+    await b.welcome({ t: 'hello', room: a.room, name: 'Piotr', mustExist: true, k: kb });
+    a.send({ t: 'pin', id: a.id }); await b.wait((m) => m.t === 'phase' && m.pin === a.id);
+    b.since(); a.close();                                          // the page goes away (a reload)
+    check((await b.wait((m) => m.t === 'phase' && m.owner === b.id)).pin === null, 'the other player runs the room meanwhile, no picked host');
+    const a2 = await mk('Ola');
+    b.since();
+    await a2.welcome({ t: 'hello', room: a.room, name: 'Ola', mustExist: true, k: ka });
+    const ph = await b.wait((m) => m.t === 'phase' && m.owner === a2.id, 3000).catch(() => null);
+    check(ph, 'the owner back from the reload runs the room again');
+    check(ph?.pin === a2.id, 'and is the picked host again');
+    await chatHas(b, 'Ola runs the room again.').catch(() => check(false, 'the room says so'));
+    // anyone else coming in doesn't get it
+    const c = await mk('Rafal'); b.since(); a2.close();
+    await b.wait((m) => m.t === 'phase' && m.owner === b.id);
+    await c.welcome({ t: 'hello', room: a.room, name: 'Rafal', mustExist: true, k: key() });
+    await sleep(300);
+    check(!b.got.some((m) => m.t === 'phase' && m.owner === c.id), 'another player coming in is not made the owner');
+  });
+  await test("the owner's place lapses: back after LOBBY.backMs, the room stays with the other player", async (mk) => {
+    const was = LOBBY.backMs; LOBBY.backMs = 200;
+    const ka = key();
+    const [a, b] = [await mk('Ewa'), await mk('Jan')];
+    await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Ewa', k: ka });
+    await b.welcome({ t: 'hello', room: a.room, name: 'Jan', mustExist: true, k: key() });
+    b.since(); a.close();
+    await b.wait((m) => m.t === 'phase' && m.owner === b.id);
+    await sleep(400);
+    const a2 = await mk('Ewa'); b.since();
+    await a2.welcome({ t: 'hello', room: a.room, name: 'Ewa', mustExist: true, k: ka });
+    await sleep(300);
+    check(!b.got.some((m) => m.t === 'phase' && m.owner === a2.id), 'too late: Jan keeps the room');
+    LOBBY.backMs = was;
+  });
+  setPlayers(null);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 await test("the owner picks another player to host, and the launch goes to them", async (mk) => {
   const [a, b] = [await mk('Anna'), await mk('Bert')];
   await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Anna' });
