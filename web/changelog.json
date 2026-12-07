@@ -2,6 +2,12 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-07", "items": [
+      ["new", "Online rooms show each player's game options next to their car, tagged as on the lap records: IS instant steering, AT smarter automatic gearbox, TUN speedrun tuning."],
+      ["fixed", "Online rooms: the owner who reloads the page (to start the game with other Options, say) gets the room back on coming in again within 90 seconds, and so does the player picked to host. Before, the room went to the next player at once."],
+      ["fixed", "Online rooms: the Driving assists box stays open while you pick, instead of closing whenever something in the room changed. And after a race, the room has its animated background again instead of a black one."],
+      ["improved", "Smoother on laptops with integrated graphics and high-DPI screens: the page no longer draws a picture bigger than the game's, and when the GPU still falls behind (dust, city streets) it renders below 1×. Options → More options → Sharpness is now the most it may use, and a lowered one stays in this browser until you pick a Sharpness again."]
+    ] },
     { "date": "2026-12-04", "items": [
       ["new", "Online rooms are the race's lobby now: the room's owner sets the track, laps, direction, night and weather, each player picks a car, gearbox and colour and presses Ready, and after a countdown every game starts the race by itself, without anyone going through the game's menus. Hot Pursuit works too."],
       ["new", "After a race you're back in the room with its results, and the next race starts in the same game, without reloading the page."],
