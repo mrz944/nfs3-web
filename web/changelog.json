@@ -14,7 +14,11 @@
       ["new", "Race Online → Quick Race takes you to the fullest room waiting for players, or opens one with your last race settings. The room list shows each room's race and who's ready, and while you wait alone the page can tell you when someone joins."],
       ["new", "Chat in the room, and over the game from the start of the race."],
       ["improved", "A new start page, laid out like the game's menu: Play, Race Online, Lap Records, Options and About, one screen at a time, with a bottom bar on phones. Your name sits in the header, and Lap Records has a Most Active tab."],
-      ["improved", "Online: two-player races get the steadier timing that bigger races already had."]
+      ["improved", "Online: two-player races get the steadier timing that bigger races already had."],
+      ["improved", "Online races start sooner: about 11 seconds from the end of the room's countdown to everyone racing, down from 24."],
+      ["improved", "Online races: your own car takes your controls at once, instead of waiting for the other players' controls to arrive."],
+      ["fixed", "Race results: a car the game finished for you no longer comes ahead of players who drove every lap, and a room no longer stays racing when a player never got into the race."],
+      ["fixed", "Laps with the smarter automatic gearbox get their AT tag on the lap records. An invite link no longer gets turned away as an old version, and the owner's Make host shows at once."]
     ] },
     { "date": "2026-12-02", "items": [
       ["new", "Game Settings → Smarter automatic gearbox (off by default): with Automatic transmission, it takes the gear that pulls hardest at your speed. It shifts up later, skips a gear that pulls less than the one above, and shifts down as soon as a lower gear pulls harder. A Ferrari 355 gets to 110 km/h in 6.1 s instead of 6.5 s. Laps with it are tagged AT."],
