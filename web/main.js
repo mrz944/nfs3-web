@@ -546,6 +546,7 @@ function setupSettings() {
   for (const el of els) el.addEventListener(el.type === 'range' ? 'input' : 'change', () => {
     const k = el.dataset.set;
     settings[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
+    if (k === 'quality') { try { localStorage.removeItem('nfs3.maxScale'); } catch {} }   // a fresh limit: the page lowers it again if it must
     save(); draw();
   });
   $('set-reset').addEventListener('click', () => { Object.assign(settings, SETTINGS_DEFAULT); save(); draw(); });
@@ -615,9 +616,16 @@ async function importFolder(files) {
 // ------------------------------------------------------------------- video
 // The recompiled game renders through Glide -> our GL ES 3 renderer (runtime/gpu.c),
 // which draws into this canvas with WebGL2 when we call _rt_gpu_frame each frame.
+// The canvas is the page's size in device pixels, but never bigger than it takes to show the game's
+// picture pixel for pixel (canvasCap: the picture's size at the render scale limit, from the perf
+// log). The browser scales it the rest of the way, smoothly. On a high-DPI laptop this saves a lot:
+// a 1920x1080 picture on a 2.5x screen filled and composited a 3840x1980 canvas every frame.
+let canvasCap = null;                   // { w, h }: the picture at the render scale limit, once known
 function fitCanvas(canvas) {
   const dpr = devicePixelRatio || 1;
-  const cw = Math.round(canvas.clientWidth * dpr), ch = Math.round(canvas.clientHeight * dpr);
+  let cw = Math.round(canvas.clientWidth * dpr), ch = Math.round(canvas.clientHeight * dpr);
+  const over = canvasCap ? Math.min(cw / canvasCap.w, ch / canvasCap.h) : 1;   // how much bigger the picture would be drawn
+  if (over > 1) { cw = Math.round(cw / over); ch = Math.round(ch / over); }
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
 }
 
@@ -1532,19 +1540,27 @@ async function deviceInfo() {
 // work, then one part per peer (link, round trip, packets, losses, longest gap between packets). It goes to the server
 // with the rest of the log (build/clientlogs/), so lag can be looked at afterwards.
 //
-// It also lowers the render scale when the GPU can't keep up: the game draws 640x480 and we
-// scale that by a whole number to fill the screen, which on a big or high-DPI screen means
-// rendering up to 2560x1920. If frames are ready but the screen doesn't take them in time,
-// the next lower scale is used (and remembered in this browser). ?scale=N forces one.
+// It also lowers the render scale when the GPU can't keep up: the game's picture (its resolution,
+// Options) is drawn a whole number of times over to fill the screen, up to the Sharpness setting
+// (Auto: 3x), and at 1x it can still be drawn smaller (0.75x, 0.5x) and scaled up: a weak GPU on a
+// big screen keeps its frame rate in dust and city streets. If frames are ready but the screen
+// doesn't take them in time, the next lower step is used and remembered in this browser until a
+// Sharpness is chosen again. ?scale=N forces one.
 const hitch = { raf: 0, game: 0, frames: 0, lastFresh: 0, mainMs: 0, mainMax: 0, intervals: [] };
-const fixedScale = () => { try { return Number(new URLSearchParams(location.search).get('scale')) || Number(settings.quality) || 0; } catch { return 0; } };
-const savedScale = () => { try { return fixedScale() || Number(localStorage.getItem('nfs3.maxScale')) || 3; } catch { return 3; } };
+const SCALE_STEPS = [4, 3, 2, 1, 0.75, 0.5];
+const forcedScale = () => { try { return Number(new URLSearchParams(location.search).get('scale')) || 0; } catch { return 0; } };
+const savedScale = () => {
+  if (forcedScale()) return forcedScale();
+  const top = Number(settings.quality) || 3;
+  let low = 0; try { low = Number(localStorage.getItem('nfs3.maxScale')) || 0; } catch {}
+  return low ? Math.min(top, low) : top;
+};
 function startPerfLog(mod) {
   if (net.id) log(`net: room ${net.room} (${net.info?.name || ''}) as "${$('pname')?.value || ''}" id ${net.id}`);
-  const forced = !!fixedScale();
+  const forced = !!forcedScale();
   let maxScale = savedScale(), slow = 0;
   mod._rt_gpu_set_max_scale(maxScale);
-  log(`perf: render scale limit ${maxScale}${forced ? ' (fixed: Sharpness setting or ?scale)' : ''}`);
+  log(`perf: render scale limit ${maxScale}${forced ? ' (fixed: ?scale)' : ` (Sharpness ${settings.quality})`}`);
   const stats = () => { const p = mod._rt_gpu_stats() >> 3; return Array.from(mod.HEAPF64.subarray(p, p + 6)); };
   // the page's main thread held up for 50 ms or more at a time (Chromium reports these; others: not shown)
   const busy = { n: 0, ms: 0, max: 0, on: false };
@@ -1557,6 +1573,7 @@ function startPerfLog(mod) {
     const now = performance.now(), secs = (now - t) / 1000; t = now;
     const cur = stats(), [pub, rep, wait] = cur.map((v, i) => v - prev[i]); prev = cur;
     const [, , , scale, fw, fh] = cur;
+    if (scale > 0 && fw && fh) canvasCap = { w: Math.round(fw / scale * maxScale), h: Math.round(fh / scale * maxScale) };
     const shown = hitch.frames / secs, made = pub / secs, waitShare = wait / (secs * 1000);
     const iv = hitch.intervals.sort((a, b) => a - b), hz = iv.length > 10 ? 1000 / iv[Math.floor(iv.length * 0.1)] : 60;
     const visible = document.visibilityState === 'visible';
@@ -1569,8 +1586,9 @@ function startPerfLog(mod) {
     // frames are waiting for the screen, but the screen runs well below its refresh rate: GPU-bound
     const gpuBound = visible && hitch.lastFresh && shown < hz * 0.9 && (waitShare > 0.2 || rep > secs * 3);
     slow = gpuBound ? slow + 1 : 0;
-    if (!forced && slow >= 2 && scale > 1) {
-      maxScale = scale - 1; slow = 0;
+    const lower = SCALE_STEPS.find((v) => v < scale);
+    if (!forced && slow >= 2 && lower && lower < maxScale) {          // (an older game build stays at 1x: once)
+      maxScale = lower; slow = 0;
       mod._rt_gpu_set_max_scale(maxScale);
       try { localStorage.setItem('nfs3.maxScale', String(maxScale)); } catch {}
       log(`perf: GPU can't keep up (${Math.round(shown)} fps at ${fw}x${fh}), render scale lowered to ${maxScale}`);
