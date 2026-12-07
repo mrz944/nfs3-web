@@ -1319,7 +1319,7 @@ function park(on) {
   document.body.classList.toggle('parked', on);
   if (gameGain) gameGain.gain.value = on ? 0 : Math.max(0, Math.min(100, Number(settings.volume) || 0)) / 100;
   if (on) { releaseKeys?.(); try { document.exitPointerLock?.(); } catch {} }
-  $('setup-wrap').hidden = !on;
+  $('setup-wrap').hidden = !on; $('bg').hidden = !on;            // the page's backdrop again (the game hid it)
   $('hint').hidden = true; $('netbadge').hidden = on;
   if (on) { $('loading').hidden = true; showScreen('online'); scrollTo({ top: 0 }); }
   if (net.id) net.setState(on ? 'lobby' : 'game');
