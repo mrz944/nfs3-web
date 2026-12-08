@@ -1,11 +1,13 @@
 // The car of lap records from builds that didn't send it (before 2026-12-08): its gearbox (manual,
 // the game's automatic, the smarter automatic) and its Car Tuning, from the game's replay of the
-// race (player 1's race block in the replay's config copy, web/replays.mjs replayCar). Lists them
-// in cars.jsonl next to the laps; the boards tag those laps with them (web/laps.mjs): the tuning
-// always, the gearbox where the lap doesn't say (the smarter automatic reads as the game's here).
+// race (player 1's race block in the replay's config copy, web/replays.mjs replayCar); and the
+// driving assists of those before 2026-12-09. Lists them in cars.jsonl next to the laps; the
+// boards tag those laps with them (web/laps.mjs): the tuning and assists always, the gearbox
+// where the lap doesn't say (the smarter automatic reads as the game's in older replays).
 //
 //   node tools/lap-cars.mjs [--data build]      show what it finds
-//   node tools/lap-cars.mjs --write             add the races not listed yet to cars.jsonl
+//   node tools/lap-cars.mjs --write             add the races not listed yet to cars.jsonl, and
+//                                               the assists of the ones listed without them
 //
 // The server reads cars.jsonl when it starts: restart it afterwards. New replays are read as
 // they come (replays.mjs), so this is needed once, for the replays already kept.
@@ -25,20 +27,27 @@ for (const f of readdirSync(lapsDir).filter((f) => /^laps-.*\.jsonl$/.test(f)).s
     let r; try { r = JSON.parse(line); } catch { continue; }
     if (r.race) { if (!races.has(r.race)) races.set(r.race, []); races.get(r.race).push(r); }
   }
-const listed = new Set();
-if (existsSync(carsFile)) for (const line of readFileSync(carsFile, 'utf8').split('\n')) { if (line) try { listed.add(JSON.parse(line).race); } catch {} }
+const listed = new Map();             // race -> its line (the last one)
+if (existsSync(carsFile)) for (const line of readFileSync(carsFile, 'utf8').split('\n')) { if (line) try { const c = JSON.parse(line); listed.set(c.race, c); } catch {} }
 
-const out = [], count = { 512: 0, 1024: 0, 32: 0, tuned: 0 };
+const out = [], count = { 512: 0, 1024: 0, 32: 0, tuned: 0, assists: 0, added: 0 };
 for (const f of readdirSync(replayDir).filter((f) => /^[a-z0-9]+\.rp3\.gz$/.test(f))) {
-  const race = f.split('.')[0], ls = races.get(race);
-  if (!ls || listed.has(race) || ls.some((r) => r.tu)) continue;     // listed, or its laps say all
+  const race = f.split('.')[0], ls = races.get(race), had = listed.get(race);
+  if (!ls || ls.some((r) => r.as) || had?.as) continue;              // its laps or its line say all
+  const whole = !had && !ls.some((r) => r.tu);                       // else only its assists are news
   let b; try { b = gunzipSync(readFileSync(join(replayDir, f))); } catch { continue; }
   if (b.length !== REPLAY_SIZE) continue;
   const car = replayCar(b);
-  count[car.f & (32 | 512 | 1024)]++; if (car.tu) count.tuned++;
-  out.push({ race, ...car });
+  if (whole) {
+    count[car.f & (32 | 512 | 1024)]++; if (car.tu) count.tuned++; if (car.as) count.assists++;
+    out.push({ race, ...car });
+  } else if (car.as) {
+    count.added++;
+    const { t, ...was } = had || {};
+    out.push({ ...was, race, f: (had?.f || 0) | 2048, as: car.as });
+  }
 }
-console.log(`${out.length} race(s) to list: ${count[512]} manual, ${count[1024]} automatic, ${count[32]} smarter automatic; ${count.tuned} tuned`);
+console.log(`${out.length} line(s): ${out.length - count.added} race(s) to list (${count[512]} manual, ${count[1024]} automatic, ${count[32]} smarter automatic; ${count.tuned} tuned, ${count.assists} with assists), ${count.added} with assists to add`);
 if (write && out.length) {
   appendFileSync(carsFile, out.map((c) => JSON.stringify({ t: Date.now(), ...c })).join('\n') + '\n');
   console.log(`added to ${carsFile}: restart the server`);

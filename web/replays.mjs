@@ -38,6 +38,9 @@ export const cheatNames = (c) => CHEAT_NAMES.filter((_, i) => c & (1 << i)).join
 // car's 16-byte key over +0x00..+0x0f): their replays drive the game's automatic when played, and a
 // smarter automatic reads as the game's here. withGears puts the mark in those (laps driven with it
 // have always said so themselves, FLAG.gears).
+// The driving assists are words in the race config (braking 0x1934, collision recovery 0x1944,
+// traction 0x1948, best line 0x193c, navigator 0x1940; 1 on): as, the bits laps.mjs keeps.
+const ASSISTS_AT = [0x1934, 0x1944, 0x1948, 0x193c, 0x1940];
 export const BLOCK_AT = 0x19ec, TUNE_AT = BLOCK_AT + 0x40, GEAR_AT = BLOCK_AT + 0x3f, GEAR_ON = 0x47;
 const TUNE_DEF = [1, 0, 1, 1, 1, 1, 1], TUNE_HI = [2, 0.2, 1.2, 1.15, 1.5, 2, 2], TUNE_LO = [0, -0.2, 0.8, 0.85, 0.5, 0, 0];
 export function replayCar(buf) {
@@ -47,7 +50,8 @@ export function replayCar(buf) {
     return Math.round(Math.max(-1, Math.min(1, pct)) * 100) || 0;
   });
   const gb = buf.readUInt32LE(BLOCK_AT + 0x1c) !== 1 ? 512 : buf[GEAR_AT] === GEAR_ON ? 32 : 1024;
-  return { f: gb | (tu ? 256 : 0), ...(tu ? { tu } : {}) };
+  const as = ASSISTS_AT.reduce((m, a, i) => m | (buf.readUInt32LE(a) ? 1 << i : 0), 0);
+  return { f: gb | (tu ? 256 : 0) | (as ? 2048 : 0), ...(tu ? { tu } : {}), ...(as ? { as } : {}) };
 }
 // a replay of a race driven with the smarter automatic (its laps say so), with the mark in player
 // 1's block (an automatic's, the padding byte still free); the same bytes when it's there or can't be
@@ -110,9 +114,10 @@ export function createReplays(dir, { players, laps }) {
         if (laps.cheated(race, why)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, ${why}: its laps go to the cheats & mods boards`);
         send(res, 409, { error: 'cheat', why }); return;
       }
-      // the car's gearbox and tuning, for laps from a build that didn't send them (laps.mjs)
-      const car = replayCar(buf);
-      if (!own.some((l) => l.tu) && laps.carSetup(race, car)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, car setup from the replay: flags ${car.f}${car.tu ? `, tuning ${car.tu.join(' ')}` : ''}`);
+      // the car's gearbox, tuning and driving assists, for laps from a build that didn't send them
+      // (laps.mjs); laps that sent their tuning sent the rest but (before 2026-12-09) the assists
+      const car = replayCar(buf), set = own.some((l) => l.tu) ? (car.as ? { f: 2048, as: car.as } : null) : car;
+      if (set && laps.carSetup(race, set)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, car setup from the replay: flags ${set.f}${set.tu ? `, tuning ${set.tu.join(' ')}` : ''}${set.as ? `, assists ${set.as}` : ''}`);
       if (have.has(race)) { send(res, 200, { ok: true, had: true }); return; }
       try {
         writeFileSync(file(race) + '.tmp', gzipSync(buf, { level: 9 }));

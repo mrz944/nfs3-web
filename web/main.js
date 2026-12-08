@@ -2027,7 +2027,7 @@ function setupOnline() {
 // The runtime reports each lap the player finishes (Module.onLap, runtime/game.c): the track
 // number, flags (FLAG in laps.mjs: backward, mirrored, night, weather, instant steering, the
 // car's gearbox: manual, automatic or the smarter automatic, a tuned car: the game's Car Tuning or
-// speedrun tuning, with its sliders), the car's
+// speedrun tuning, with its sliders), driving assists (with which), the car's
 // model code, the lap, the race's laps and the time in the game's 1/64 s ticks; a cheat code
 // on adds 128. They go to /__lap (laps.mjs), with 64 when mods are on; the start page shows the
 // boards from /__laps: the standard ones and, apart, cheats & mods.
@@ -2038,12 +2038,16 @@ const CARS = {
   jxk8: 'Jaguar XK8', jxkr: 'Jaguar XKR', knoc: 'Knockout', lcop: 'Pursuit Diablo SV', lstm: 'Lister Storm', merc: 'Mercedes CLK-GTR',
   peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
 };
-const LAP_TAGS = [[128, 'CHT', 'driven with a cheat code on (GOFAST and the like)', 'cht'], [64, 'MOD', 'driven with mods on'], [512, 'MT', 'manual gearbox'], [1024, 'AT', 'automatic gearbox'], [32, 'AT+', 'smarter automatic gearbox'], [16, 'IS', 'instant steering'], [256, 'TUN', "tuned car (the game's Car Tuning, or speedrun tuning)"], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
+const LAP_TAGS = [[128, 'CHT', 'driven with a cheat code on (GOFAST and the like)', 'cht'], [64, 'MOD', 'driven with mods on'], [512, 'MT', 'manual gearbox'], [1024, 'AT', 'automatic gearbox'], [32, 'AT+', 'smarter automatic gearbox'], [16, 'IS', 'instant steering'], [256, 'TUN', "tuned car (the game's Car Tuning, or speedrun tuning)"], [2048, 'AID', 'driving assists on'], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
 const lapTag = ([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'ltag', textContent: t, title });
 // a tuned lap's sliders (laps.mjs tu: -100..100 %), for its tag's tooltip
 const TUNE_NAMES = ['Engine', 'Brake balance', 'Steering speed', 'Gear ratios', 'Suspension', 'Aerodynamics', 'Tyres'];
 const tuningText = (tu) => 'Car Tuning:\n' + TUNE_NAMES.map((n, i) => `${n} ${tu[i] > 0 ? '+' : ''}${tu[i]}%${i === 1 && tu[i] ? (tu[i] < 0 ? ' (front)' : ' (rear)') : ''}`).join('\n');
-const lapTags = (f, tu) => LAP_TAGS.filter(([b]) => f & b).map(([b, t, title, c]) => lapTag([b, t, b === 256 && Array.isArray(tu) ? tuningText(tu) : title, c]));
+// a lap's driving assists (laps.mjs as: a bit each), for its tag's tooltip
+const ASSIST_NAMES = ['Braking assist', 'Collision recovery', 'Traction assist', 'Best line', 'Navigator'];
+const assistsText = (as) => 'Driving assists:\n' + ASSIST_NAMES.filter((_, i) => as & (1 << i)).join('\n');
+const tagTitle = (b, title, tu, as) => b === 256 && Array.isArray(tu) ? tuningText(tu) : b === 2048 && as > 0 ? assistsText(as) : title;
+const lapTags = (f, tu, as) => LAP_TAGS.filter(([b]) => f & b).map(([b, t, title, c]) => lapTag([b, t, tagTitle(b, title, tu, as), c]));
 // a room member's game options as the boards tag them
 const optionTags = (a, manual) => lapTags((manual ? 512 : a.gears ? 32 : 1024) | (a.instant ? 16 : 0) | (a.tuning ? 256 : 0));
 const trackName = (t) => TRACKS[t] || `Track ${t + 1}`;
@@ -2052,7 +2056,7 @@ const lapTime = (t) => `${Math.floor(t / 3840)}:${String(Math.floor(t / 64) % 60
 let modsOn = false;
 let gameHere = false;          // the game files are in this browser (refresh() in init)
 const races = raceTracker();      // each lap's race, for its replay (replay-watch.js)
-function reportLap(track, flags, code, lap, laps, ticks, tu) {
+function reportLap(track, flags, code, lap, laps, ticks, tu, as) {
   const car = String.fromCharCode(code & 255, (code >>> 8) & 255, (code >>> 16) & 255, code >>> 24).replace(/\0[^]*$/, '').toLowerCase();
   const f = (flags & ~64) | (modsOn ? 64 : 0);   // the runtime's flags but mods (64): the page knows that one
   log(`lap ${lap}/${laps}: ${lapTime(ticks)} on ${trackName(track)}${flags & 1 ? ' backward' : ''} in the ${carName(car)}${f & 192 ? ` (${[f & 128 && 'cheat code', f & 64 && 'mods'].filter(Boolean).join(' and ')} on: for the cheats & mods boards)` : ''}`);
@@ -2061,7 +2065,7 @@ function reportLap(track, flags, code, lap, laps, ticks, tu) {
   const race = races.forLap(track, flags, lap, laps);
   // with the player key: the lap is the player's, under its name on the server (players.mjs)
   fetch('__lap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
-    body: JSON.stringify({ n, k: me.k || undefined, s: logSession, race: race.id, track, f, car, lap, laps, ticks, ...(f & 256 && Array.isArray(tu) ? { tu } : {}), b: buildInfo?.built || '' }) })
+    body: JSON.stringify({ n, k: me.k || undefined, s: logSession, race: race.id, track, f, car, lap, laps, ticks, ...(f & 256 && Array.isArray(tu) ? { tu } : {}), ...(f & 2048 && as > 0 ? { as } : {}), b: buildInfo?.built || '' }) })
     .then(async (r) => {
       const d = await r.json().catch(() => null);
       if (!r.ok) { log(`lap records: not sent (${d?.error === 'taken' ? `${n} is another player's name` : d?.error || r.status})`); return; }
@@ -2110,7 +2114,7 @@ function setupLaps() {
     $('laps-list').replaceChildren(...(rows.length ? rows.map((r, i) => el('li', { className: mine(r) ? 'me' : '' },
       el('span', { className: 'r', textContent: i + 1 }), el('span', { className: 'n', textContent: r.n }),
       el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
-      el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...lapTags(r.f, r.tu),
+      el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...lapTags(r.f, r.tu, r.as),
         ...(r.rp ? [el('a', { className: 'rpl', href: `__replay/${r.rp}.rp3?v=2`, textContent: '▶ replay', title: `The game's replay of ${r.n}'s race: this was lap ${r.lap}${r.laps ? ` of ${r.laps}` : ''}`, onclick: (e) => takeReplay(e, r) })] : []))))
       : [el('li', { className: 'muted', textContent: `No${kind ? ' cheat code or mods' : ''} laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'} yet.${kind ? '' : ' Finish one and it shows here.'}` })]));
     const names = new Set(); for (const b of Object.values(data?.boards || {})) for (const r of b) names.add(r.p || 'n:' + r.n.toLowerCase());

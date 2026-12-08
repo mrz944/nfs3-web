@@ -21,9 +21,11 @@
 // the smarter automatic 32) and a tuned car (256: the game's Car Tuning or the page's speedrun
 // tuning, runtime/game.c) are tagged on the standard boards. A tuned lap comes with its sliders
 // (tu: 7 of -100..100 %, engine, brake balance, steering, gear ratios, suspension, aerodynamics,
-// tyres). Races driven before laps carried these (builds before 2026-12-08) get them from the
-// game's replay of the race (replays.mjs, player 1's block in its config copy), listed in
-// cars.jsonl next to the laps ({t, race, f: the gearbox and tuned flags, tu}).
+// tyres). Driving assists on (2048) come with which (as: 1 braking, 2 collision recovery,
+// 4 traction, 8 best line, 16 navigator). Races driven before laps carried these (builds before
+// 2026-12-08, 2026-12-09 for the assists) get them from the game's replay of the race
+// (replays.mjs, its config copy), listed in cars.jsonl next to the laps ({t, race, f: the
+// gearbox, tuned and assists flags, tu, as}; a later line for a race adds the assists).
 // A replay played in the game isn't a race: builds before 2026-11-18 sent its laps as the
 // watcher's (runtime/game.c now doesn't). A race whose every lap is, to the tick, the same lap of
 // an earlier race (same track, settings and car) is such a replay, and doesn't count (copies).
@@ -37,12 +39,13 @@ import { join } from 'node:path';
 import { badName, cleanName, clientIp, notOurPage } from './relay.mjs';
 import { foldName, TOKEN } from './players.mjs';
 
-export const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8, instant: 16, gears: 32, mods: 64, cheat: 128, tuned: 256, manual: 512, auto: 1024 };
-const GEARBOX = FLAG.gears | FLAG.manual | FLAG.auto, SETUP = GEARBOX | FLAG.tuned;   // what a replay tells of the car
+export const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8, instant: 16, gears: 32, mods: 64, cheat: 128, tuned: 256, manual: 512, auto: 1024, assists: 2048 };
+const GEARBOX = FLAG.gears | FLAG.manual | FLAG.auto, SETUP = GEARBOX | FLAG.tuned | FLAG.assists;   // what a replay tells of the car
 const APART = FLAG.mods | FLAG.cheat;   // laps on the cheats & mods boards
 const boardKey = (r, f) => `${r.track}:${f & FLAG.backward ? 'b' : 'f'}${f & APART ? ':x' : ''}`;
 const TOP = 20;
 // a car's tuning as laps carry it: 7 sliders, -100..100 % from the game's default
+export const okAssists = (as) => Number.isInteger(as) && as >= 1 && as <= 31;
 export const okTuning = (tu) => Array.isArray(tu) && tu.length === 7 && tu.every((v) => Number.isInteger(v) && v >= -100 && v <= 100);
 const MIN_TICKS = 64 * 20, MAX_TICKS = 64 * 60 * 20;   // 20 s .. 20 min a lap
 
@@ -54,7 +57,7 @@ export function createLaps(dir, players) {
   const sameLap = new Map();          // "track:f:car:lap:ticks" -> the races with that lap
   const copies = new Map();           // race id -> the earlier race it is a replay of
   const cheats = new Map();           // race id -> the cheat its laps were driven with (cheats.jsonl)
-  const setups = new Map();           // race id -> {f, tu} of its car, from its replay (cars.jsonl)
+  const setups = new Map();           // race id -> {f, tu, as} of its car, from its replay (cars.jsonl)
   const api = { hasReplay: () => false };   // replays.mjs: is there a replay of this race?
   let cache = null, cacheFor = '', json = null;
 
@@ -98,17 +101,21 @@ export function createLaps(dir, players) {
     }
   } catch {}
   const carsFile = join(dir, 'cars.jsonl');
-  const okSetup = (c) => Number.isInteger(c?.f) && !(c.f & ~SETUP) && (!(c.f & FLAG.tuned) || okTuning(c.tu));
+  const okSetup = (c) => Number.isInteger(c?.f) && !(c.f & ~SETUP) && (!(c.f & FLAG.tuned) || okTuning(c.tu)) && (!(c.f & FLAG.assists) || okAssists(c.as));
+  const setupFrom = (c) => ({ f: c.f, ...(c.f & FLAG.tuned ? { tu: c.tu } : {}), ...(c.f & FLAG.assists ? { as: c.as } : {}) });
   try {
     for (const line of readFileSync(carsFile, 'utf8').split('\n')) {
       if (!line) continue;
-      try { const c = JSON.parse(line); if (c.race && okSetup(c)) setups.set(c.race, { f: c.f, ...(c.tu ? { tu: c.tu } : {}) }); } catch {}
+      try { const c = JSON.parse(line); if (c.race && okSetup(c)) setups.set(c.race, setupFrom(c)); } catch {}
     }
   } catch {}
-  // a race's car as its replay shows it (laps from builds before 2026-12-08 don't say); false if known
+  // a race's car as its replay shows it (laps from builds before 2026-12-08 don't say), or the
+  // assists of one listed without them (before 2026-12-09); false if known
   function carSetup(race, c) {
-    if (!race || !okSetup(c) || setups.has(race)) return false;
-    const s = { f: c.f, ...(c.f & FLAG.tuned ? { tu: c.tu } : {}) };
+    if (!race || !okSetup(c)) return false;
+    const had = setups.get(race);
+    if (had && (had.f & FLAG.assists || !(c.f & FLAG.assists))) return false;
+    const s = had ? { ...had, f: had.f | FLAG.assists, as: c.as } : setupFrom(c);
     setups.set(race, s);
     try { appendFileSync(carsFile, JSON.stringify({ t: Date.now(), race, ...s }) + '\n'); } catch (e) { console.log('[laps] cars write failed:', e.message); }
     cache = null; json = null;
@@ -132,11 +139,12 @@ export function createLaps(dir, players) {
   }
   const hasRp = (r) => !!r.race && api.hasReplay(r.race);
   // the lap's own flags, and what its race's replay adds: a cheat code, a tuned car (the game's
-  // tuning is in every replay), the gearbox when the lap doesn't say (replays don't tell the
+  // tuning is in every replay), driving assists, the gearbox when the lap doesn't say (replays don't tell the
   // smarter automatic from the game's: laps driven with it always said so)
   const setupOf = (r) => (r.race && setups.get(r.race)) || null;
-  const flagsOf = (r) => { const s = setupOf(r); return r.f | (r.race && cheats.has(r.race) ? FLAG.cheat : 0) | (s ? (s.f & FLAG.tuned) | (r.f & GEARBOX ? 0 : s.f & GEARBOX) : 0); };
+  const flagsOf = (r) => { const s = setupOf(r); return r.f | (r.race && cheats.has(r.race) ? FLAG.cheat : 0) | (s ? (s.f & (FLAG.tuned | FLAG.assists)) | (r.f & GEARBOX ? 0 : s.f & GEARBOX) : 0); };
   const tuningOf = (r) => (r.f & FLAG.tuned && r.tu) || setupOf(r)?.tu || null;
+  const assistsOf = (r) => (r.f & FLAG.assists ? r.as | 0 : 0) | (setupOf(r)?.as | 0);
   // "track:f|b[:x]" -> Map(owner -> best lap)
   function boards() {
     const stamp = `${laps.length}:${players.version}`;
@@ -159,7 +167,7 @@ export function createLaps(dir, players) {
     if (json) return json;
     const out = {};
     for (const [key, m] of b) out[key] = [...m.values()].sort((x, y) => x.r.ticks - y.r.ticks || x.r.t - y.r.t).slice(0, TOP)
-      .map(({ o, r }) => ({ ...(o.startsWith('n:') ? {} : { p: o }), n: o.startsWith('n:') ? r.n : players.nameOf(o) || r.n, car: r.car, ticks: r.ticks, f: flagsOf(r), t: r.t, ...(tuningOf(r) ? { tu: tuningOf(r) } : {}),
+      .map(({ o, r }) => ({ ...(o.startsWith('n:') ? {} : { p: o }), n: o.startsWith('n:') ? r.n : players.nameOf(o) || r.n, car: r.car, ticks: r.ticks, f: flagsOf(r), t: r.t, ...(tuningOf(r) ? { tu: tuningOf(r) } : {}), ...(assistsOf(r) ? { as: assistsOf(r) } : {}),
         ...(r.race && api.hasReplay(r.race) ? { rp: r.race, lap: r.lap, ...(r.laps >= r.lap ? { laps: r.laps } : {}) } : {}) }));
     json = JSON.stringify({ boards: out });
     return json;
@@ -181,7 +189,7 @@ export function createLaps(dir, players) {
       let n = cleanName(m?.n);
       // laps: the race's laps. Builds before 2026-11-16 17:50 sent the Single Race menu's setting
       // instead (0 in some modes), so a lap past it is real: a knockout round, say.
-      if (!n || badName(n) || !int(m.track, 0, 63) || !int(m.f, 0, 2047) || (m.f & ~(63 | SETUP | APART)) || !int(m.lap, 1, 8) || !int(m.laps, 0, 99)
+      if (!n || badName(n) || !int(m.track, 0, 63) || !int(m.f, 0, 4095) || (m.f & ~(63 | SETUP | APART)) || !int(m.lap, 1, 8) || !int(m.laps, 0, 99)
           || !int(m.ticks, MIN_TICKS, MAX_TICKS) || typeof m.car !== 'string' || !/^[a-z0-9]{1,4}$/.test(m.car)) { res.writeHead(400).end(); return; }
       const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
       let p = null, taken = null;
@@ -197,7 +205,7 @@ export function createLaps(dir, players) {
       } else if (players.nameState(n).state === 'taken') { send(409, { error: 'taken' }); return; }
       const race = typeof m.race === 'string' && /^[a-z0-9]{8,16}$/.test(m.race) ? m.race : null;
       const r = { t: Date.now(), n, ...(p ? { p } : {}), ...(race ? { race } : {}), track: m.track, f: m.f, car: m.car, ticks: m.ticks, lap: m.lap, laps: m.laps, b: String(m.b || '').slice(0, 24),
-        ...(m.f & FLAG.tuned && okTuning(m.tu) ? { tu: m.tu } : {}) };
+        ...(m.f & FLAG.tuned && okTuning(m.tu) ? { tu: m.tu } : {}), ...(m.f & FLAG.assists && okAssists(m.as) ? { as: m.as } : {}) };
       const o = owner(r), had = o && boards().get(boardKey(r, flagsOf(r)))?.get(o);
       try { appendFileSync(join(dir, `laps-${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify(r) + '\n'); } catch (e) { console.log('[laps] write failed:', e.message); }
       keep(r);

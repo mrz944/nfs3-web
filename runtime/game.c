@@ -37,9 +37,10 @@
  * anyone, and config.dat never keeps it. (It was the word at +0x08 until 2026-12-08, which the
  * game leaves alone in memory, but a replay's file has each block's 16-byte car key over +0x00..
  * +0x0f (0x4781b0, compared whole when it's loaded, 0x439990): replays lost it and drove the
- * game's own automatic, off the line the race took. web/replays.mjs puts the byte into those.) Online the other players' games don't run it, but each player's
- * game is the authority for its own car (net.c). Laps driven with it carry LAP_GEARS; with the
- * game's own automatic LAP_AUTO, with the manual gearbox LAP_MANUAL.
+ * game's own automatic, off the line the race took. web/replays.mjs puts the byte into those.)
+ * Online the other players' games don't run it, but each player's game is the authority for its
+ * own car (net.c). Laps driven with it carry LAP_GEARS; with the game's own automatic LAP_AUTO,
+ * with the manual gearbox LAP_MANUAL.
  *
  * Speedrun tuning (RT_TUNING=1, the start page's setting): the Car Tuning a speedrun.com NFS3 guide
  * (Ewil's) gives, for any car: engine +100%, brake balance -100% (front), steering speed +100%,
@@ -56,6 +57,12 @@
  * (so replays have them too), and config.dat gets the race's own. Laps driven with a block that
  * isn't the game's defaults (this setting, or the player's own Car Tuning) carry LAP_TUNED, and
  * go to the page with each slider as the screen shows it, -100..100 % from the default.
+ *
+ * Driving assists (the game's options; the room sets them with runtime/autopilot.c): braking
+ * 0x6fd474, collision recovery 0x6fd484, traction 0x6fd488, best line 0x6fd47c, navigator
+ * 0x6fd480, each 0 off or 1 on, in the race config (0x6fbb40) so in every replay too. Laps
+ * driven with any on carry LAP_ASSISTS, and go to the page with which (1 braking, 2 collision
+ * recovery, 4 traction, 8 best line, 16 navigator).
  *
  * The graphics options list each mode as "W x H x depth" (format at 0x538d48), the depth from
  * the Voodoo2 driver, which only did 16-bit colour. Here every frame is drawn in 32-bit colour
@@ -104,6 +111,8 @@ static uint8_t tune_held[8];
 #define LAP_TUNED 0x100                          /* FLAG.tuned in web/laps.mjs */
 #define LAP_MANUAL 0x200                         /* FLAG.manual: the car's gearbox, manual */
 #define LAP_AUTO 0x400                           /* FLAG.auto: the game's own automatic (LAP_GEARS: the smarter one) */
+#define LAP_ASSISTS 0x800                        /* FLAG.assists: driving assists on */
+static const uint32_t assist_at[5] = {0x6fd474u, 0x6fd484u, 0x6fd488u, 0x6fd47cu, 0x6fd480u};
 
 
 static void instant_steering(void) {
@@ -343,12 +352,16 @@ static void lap_report(uint32_t car, int lap, uint32_t ticks) {
         float pct = v > def ? (hi > def ? (v - def) / (hi - def) : 0) : (def > lo ? (v - def) / (def - lo) : 0);
         tu[i] = (int)lroundf(fmaxf(-1, fminf(1, pct)) * 100);
     }
+    int as = 0;                                              /* the driving assists on */
+    for (int i = 0; i < 5; i++) if (RD32(assist_at[i])) as |= 1 << i;
+    if (as) flags |= LAP_ASSISTS;
     rt_log("game: lap %d/%d %u:%02u.%02u (track %d, flags %#x, car %s)", lap, laps, ticks / 64 / 60, ticks / 64 % 60, ticks % 64 * 100 / 64, track, flags, cc);
     if (flags & LAP_CHEAT) rt_log("game: a lap with cheat codes on (%s): for the cheats & mods boards", cheat_names(race_cheats));
     if (flags & LAP_TUNED) rt_log("game: a tuned car: %d %d %d %d %d %d %d (%%)", tu[0], tu[1], tu[2], tu[3], tu[4], tu[5], tu[6]);
+    if (as) rt_log("game: driving assists on: %#x", as);
 #ifdef __EMSCRIPTEN__
-    MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onLap) Module.onLap($0, $1, $2, $3, $4, $5, [$6, $7, $8, $9, $10, $11, $12]); }, track, flags, (int)code, lap, laps, (int)ticks,
-                             tu[0], tu[1], tu[2], tu[3], tu[4], tu[5], tu[6]);
+    MAIN_THREAD_ASYNC_EM_ASM({ if (Module.onLap) Module.onLap($0, $1, $2, $3, $4, $5, [$6, $7, $8, $9, $10, $11, $12], $13); }, track, flags, (int)code, lap, laps, (int)ticks,
+                             tu[0], tu[1], tu[2], tu[3], tu[4], tu[5], tu[6], as);
 #endif
 }
 static void lap_watch(void) {
