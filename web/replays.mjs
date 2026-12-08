@@ -30,6 +30,23 @@ const FLAG = { backward: 1, mirrored: 2, night: 4, weather: 8 };
 export const CHEAT_AT = 0x19bc, CHEATS_UNFAIR = 0x27;
 const CHEAT_NAMES = ['GOFAST', 'TDRIVE', 'MONKEY', 'RUSHHOUR', 'BULLHORN', 'MADLAND'];
 export const cheatNames = (c) => CHEAT_NAMES.filter((_, i) => c & (1 << i)).join(' ');
+// player 1's car (the one whose laps the page sends), from its race block (0x6fd52c in the config,
+// runtime/game.c): the gearbox (+0x1c, 1 automatic; +0x08 "GEAR": the smarter automatic) and the
+// Car Tuning's 7 floats (+0x40), as -100..100 % from the game's defaults and ranges (0x55d024,
+// 0x55d040, 0x55d05c in nfs3.exe); tu is null when it's the defaults. f: as laps.mjs FLAG has them.
+// The config copy is taken before the race sets "GEAR", so a smarter automatic reads as the game's
+// automatic here: laps driven with it have always said so themselves (FLAG.gears).
+export const BLOCK_AT = 0x19ec, TUNE_AT = BLOCK_AT + 0x40, GEAR_ON = 0x52414547;
+const TUNE_DEF = [1, 0, 1, 1, 1, 1, 1], TUNE_HI = [2, 0.2, 1.2, 1.15, 1.5, 2, 2], TUNE_LO = [0, -0.2, 0.8, 0.85, 0.5, 0, 0];
+export function replayCar(buf) {
+  const v = TUNE_DEF.map((_, i) => buf.readFloatLE(TUNE_AT + 4 * i));
+  const tu = v.every((x, i) => Math.abs(x - TUNE_DEF[i]) <= 1e-4) ? null : v.map((x, i) => {
+    const d = x - TUNE_DEF[i], pct = Math.abs(d) <= 1e-4 ? 0 : d > 0 ? d / (TUNE_HI[i] - TUNE_DEF[i]) : d / (TUNE_DEF[i] - TUNE_LO[i]);
+    return Math.round(Math.max(-1, Math.min(1, pct)) * 100) || 0;
+  });
+  const gb = buf.readUInt32LE(BLOCK_AT + 0x1c) !== 1 ? 512 : buf.readUInt32LE(BLOCK_AT + 0x08) === GEAR_ON ? 32 : 1024;
+  return { f: gb | (tu ? 256 : 0), ...(tu ? { tu } : {}) };
+}
 const PER_HOUR = 30;
 const ID = /^[a-z0-9]{8,16}$/;
 
@@ -84,6 +101,9 @@ export function createReplays(dir, { players, laps }) {
         if (laps.cheated(race, why)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, ${why}: its laps go to the cheats & mods boards`);
         send(res, 409, { error: 'cheat', why }); return;
       }
+      // the car's gearbox and tuning, for laps from a build that didn't send them (laps.mjs)
+      const car = replayCar(buf);
+      if (!own.some((l) => l.tu) && laps.carSetup(race, car)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, car setup from the replay: flags ${car.f}${car.tu ? `, tuning ${car.tu.join(' ')}` : ''}`);
       if (have.has(race)) { send(res, 200, { ok: true, had: true }); return; }
       try {
         writeFileSync(file(race) + '.tmp', gzipSync(buf, { level: 9 }));

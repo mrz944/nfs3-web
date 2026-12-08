@@ -177,8 +177,8 @@ export function setupRoom(d) {
     const col = cars?.[m.car]?.colors?.[m.color];
     // the game options this player races with (Options on the page), tagged as on the lap boards
     const car = el('span', { className: 'car' }, ...(col ? [swatch(col)] : []),
-      el('span', { className: 'cn', textContent: m.car ? `${carName(m.car)} · ${m.trans === 'manual' ? 'Manual' : 'Auto'}` : '…' }),
-      ...d.optionTags(m.aids || {}, m.trans === 'manual'));
+      el('span', { className: 'cn', textContent: m.car ? carName(m.car) : '…' }),
+      ...(m.car ? d.optionTags(m.aids || {}, m.trans === 'manual') : []));
     let link = '';
     if (me) link = net.relayRtt != null ? `server ${Math.round(net.relayRtt)} ms` : '';
     const ping = el('span', { className: 'ping' });
