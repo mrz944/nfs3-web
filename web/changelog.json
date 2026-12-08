@@ -2,6 +2,11 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-08", "items": [
+      ["new", "Lap records show the car's gearbox: MT manual, AT automatic, AT+ the smarter automatic. Online rooms tag each player's gearbox the same way."],
+      ["new", "Lap records tag laps driven in a tuned car with TUN, whether tuned with the speedrun tuning option or on the game's own Car Tuning screen. Hover over TUN to see the car's settings. Older laps get both tags from the game's replay of their race, where it's still kept."],
+      ["fixed", "The game no longer turns blurry in the menus on fast computers (a MacBook with an M2, say). The render scale goes below 1× only in races that stay under 50 fps, and never below 0.75×."]
+    ] },
     { "date": "2026-12-07", "items": [
       ["new", "Online rooms show each player's game options next to their car, tagged as on the lap records: IS instant steering, AT smarter automatic gearbox, TUN speedrun tuning."],
       ["fixed", "Online rooms: the owner who reloads the page (to start the game with other Options, say) gets the room back on coming in again within 90 seconds, and so does the player picked to host. Before, the room went to the next player at once."],
