@@ -5,7 +5,9 @@
     { "date": "2026-12-08", "items": [
       ["new", "Lap records show the car's gearbox: MT manual, AT automatic, AT+ the smarter automatic. Online rooms tag each player's gearbox the same way."],
       ["new", "Lap records tag laps driven in a tuned car with TUN, whether tuned with the speedrun tuning option or on the game's own Car Tuning screen. Hover over TUN to see the car's settings. Older laps get both tags from the game's replay of their race, where it's still kept."],
-      ["fixed", "The game no longer turns blurry in the menus on fast computers (a MacBook with an M2, say). The render scale goes below 1× only in races that stay under 50 fps, and never below 0.75×."]
+      ["fixed", "The game no longer turns blurry in the menus on fast computers (a MacBook with an M2, say). The render scale goes below 1× only in races that stay under 50 fps, and never below 0.75×."],
+      ["new", "Lap records tag laps driven with driving assists on (braking, collision recovery, traction, best line or navigator) with AID. Hover over AID to see which. Older laps get it from the game's replay of their race, where it's still kept."],
+      ["fixed", "Replays of races driven with the smarter automatic gearbox (AT+) played back with the game's own gearbox, so the car shifted at other moments and crashed off the line you drove. They now drive as raced, including the ones already on the lap records: if you saved one before, download it again."]
     ] },
     { "date": "2026-12-07", "items": [
       ["new", "Online rooms show each player's game options next to their car, tagged as on the lap records: IS instant steering, AT smarter automatic gearbox, TUN speedrun tuning."],
