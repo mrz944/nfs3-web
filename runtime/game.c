@@ -30,10 +30,14 @@
  * gear's rpm (0x4a8a99) times the gear's factor (car +0x56c, ratio and efficiency), at most 10
  * in first and 8 above (the tyres' grip), and none from a gear past its redline. lift.py calls
  * game_auto_gearbox first (HOOK_ENTRY), which does the work when the car's player block has
- * GEAR_ON at +0x08 (a word the game leaves alone, 0 in every block): the local players' blocks
- * get it while the setting is on, as instant steering's word, so replays (a copy of the race
- * config, player blocks and all, restored when one plays) drive it the same way for anyone, and
- * config.dat never keeps it. Online the other players' games don't run it, but each player's
+ * GEAR_ON ('G') at +0x3f: the padding byte after the player's name (11 bytes at +0x34, the race
+ * setup's copy at 0x473920) and before the tuning floats at +0x40, 0 in every block. The local
+ * players' blocks get it while the setting is on, as instant steering's word, so replays (a copy
+ * of the race config, player blocks and all, restored when one plays) drive it the same way for
+ * anyone, and config.dat never keeps it. (It was the word at +0x08 until 2026-12-08, which the
+ * game leaves alone in memory, but a replay's file has each block's 16-byte car key over +0x00..
+ * +0x0f (0x4781b0, compared whole when it's loaded, 0x439990): replays lost it and drove the
+ * game's own automatic, off the line the race took. web/replays.mjs puts the byte into those.) Online the other players' games don't run it, but each player's
  * game is the authority for its own car (net.c). Laps driven with it carry LAP_GEARS; with the
  * game's own automatic LAP_AUTO, with the manual gearbox LAP_MANUAL.
  *
@@ -86,12 +90,12 @@
 #define SPLIT_SCREEN 0x6fd3b0u           /* 1 with two players on one screen */
 static int instant = -1;
 static int32_t steer_orig[8]; static uint8_t steer_held[8];
-#define GEAR_WORD(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x08u)
-#define GEAR_ON 0x52414547u                     /* "GEAR" */
+#define GEAR_MARK(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x3fu)   /* a byte (see the top) */
+#define GEAR_ON 0x47u                            /* 'G' */
 #define TRANSMISSION(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x1cu)   /* 1 automatic */
 #define LAP_GEARS 0x20                           /* FLAG.gears in web/laps.mjs */
 static int smart = -1;
-static uint32_t gear_orig[8];                    /* the word before GEAR_ON went there */
+static uint8_t gear_orig[8];                     /* the byte before GEAR_ON went there */
 static float rdf(uint32_t a) { float f; memcpy(&f, G + a, 4); return f; }
 #define TUNE_BLOCK(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x40u)   /* speedrun tuning: 7 floats */
 static int tuning = -1;
@@ -121,17 +125,17 @@ static void instant_steering(void) {
 /* the game writing fedata/config/config.dat: the bytes it puts there, at file offset pos;
  * returns a copy with the steering words the game had (NULL: write them as they are) */
 uint8_t *game_config_write(const char *path, int64_t pos, const uint8_t *buf, uint32_t n) {
-    if ((instant <= 0 && smart <= 0 && tuning <= 0) || pos < 0) return NULL;
     size_t l = strlen(path);
+    if ((instant <= 0 && smart <= 0 && tuning <= 0) || pos < 0) return NULL;
     if (l < 10 || strcasecmp(path + l - 10, "config.dat")) return NULL;
     uint8_t *out = NULL;
     for (int k = 0; k < 8; k++) {
-        for (int w = 0; w < 2; w++) {                   /* the steering word, the gearbox word */
-            uint32_t addr = w ? GEAR_WORD(k) : STEER_RAMP(k);
-            if (w ? RD32(addr) != GEAR_ON : !steer_held[k]) continue;
+        for (int w = 0; w < 2; w++) {                   /* the steering word, the gearbox byte */
+            uint32_t addr = w ? GEAR_MARK(k) : STEER_RAMP(k);
+            if (w ? RD8(addr) != GEAR_ON : !steer_held[k]) continue;
             uint32_t was = w ? gear_orig[k] : (uint32_t)steer_orig[k];
             int64_t at = (int64_t)(addr - CONFIG_BASE) - pos;
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < (w ? 1 : 4); i++) {
                 if (at + i < 0 || at + i >= n) continue;
                 if (!out) { out = malloc(n); if (!out) return NULL; memcpy(out, buf, n); }
                 out[at + i] = (uint8_t)(was >> (8 * i));
@@ -235,10 +239,10 @@ int game_auto_gearbox(CPU *c) {
         uint32_t prm = RD32(car + 0x528);
         char cc[5] = {0}; memcpy(cc, G + car + 0x1e4, 4);
         rt_log("gear %d -> %d at %.0f km/h, %.0f rpm (%s, %s)", was[0] - 1, RD8(car + 0x50b) - 1, fabsf(rdf(car + 0x5a4)) * 3.6f,
-               prm ? fabsf(rdf(car + 0x5a4) * rdf(prm + 0x94 + 4u * RD8(car + 0x50b))) : 0.0f, RD32(GEAR_WORD(0)) == GEAR_ON ? "smarter" : "game's", cc);
+               prm ? fabsf(rdf(car + 0x5a4) * rdf(prm + 0x94 + 4u * RD8(car + 0x50b))) : 0.0f, RD8(GEAR_MARK(0)) == GEAR_ON ? "smarter" : "game's", cc);
         was[0] = RD8(car + 0x50b);
     }
-    if (slot >= 8 || RD32(GEAR_WORD(slot)) != GEAR_ON) return 0;   /* the game's own */
+    if (slot >= 8 || RD8(GEAR_MARK(slot)) != GEAR_ON) return 0;    /* the game's own */
     uint32_t prm = RD32(car + 0x528);
     if (prm < 0x400000u || prm >= GUEST_SIZE - 0x1000u) return 0;
     int g = RD8(car + 0x50b);
@@ -299,9 +303,9 @@ static void smart_gears(void) {
     if (rs == 2 || rs == 4) return;
     for (int k = 0; k < 8; k++) {
         int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
-        uint32_t w = RD32(GEAR_WORD(k));
-        if (smart && local) { if (w != GEAR_ON) { gear_orig[k] = w; WR32(GEAR_WORD(k), GEAR_ON); } }
-        else if (w == GEAR_ON) WR32(GEAR_WORD(k), gear_orig[k]);
+        uint8_t w = RD8(GEAR_MARK(k));
+        if (smart && local) { if (w != GEAR_ON) { gear_orig[k] = w; WR8(GEAR_MARK(k), GEAR_ON); } }
+        else if (w == GEAR_ON) WR8(GEAR_MARK(k), gear_orig[k]);
     }
 }
 /* The cheat codes typed in the menus (0x4524e0; the codes at 0x559454, each letter + 9, the
@@ -329,7 +333,7 @@ static void lap_report(uint32_t car, int lap, uint32_t ticks) {
     for (int i = 0; i < 4; i++) if (cc[i] < 32 || cc[i] > 126) cc[i] = '?';
     if (race_cheats & CHEATS_UNFAIR) flags |= LAP_CHEAT;
     uint32_t slot = RD32(car + 0x1f0);
-    if (slot < 8) flags |= RD32(TRANSMISSION(slot)) != 1 ? LAP_MANUAL : RD32(GEAR_WORD(slot)) == GEAR_ON ? LAP_GEARS : LAP_AUTO;
+    if (slot < 8) flags |= RD32(TRANSMISSION(slot)) != 1 ? LAP_MANUAL : RD8(GEAR_MARK(slot)) == GEAR_ON ? LAP_GEARS : LAP_AUTO;
     int tu[7] = {0};                                         /* the car's tuning, -100..100 per slider */
     if (slot < 8) for (int i = 0; i < 7; i++) {
         float v = rdf(TUNE_BLOCK(slot) + 4u * (uint32_t)i), def = rdf(0x55d024u + 4u * (uint32_t)i);

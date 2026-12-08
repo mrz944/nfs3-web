@@ -31,12 +31,14 @@ export const CHEAT_AT = 0x19bc, CHEATS_UNFAIR = 0x27;
 const CHEAT_NAMES = ['GOFAST', 'TDRIVE', 'MONKEY', 'RUSHHOUR', 'BULLHORN', 'MADLAND'];
 export const cheatNames = (c) => CHEAT_NAMES.filter((_, i) => c & (1 << i)).join(' ');
 // player 1's car (the one whose laps the page sends), from its race block (0x6fd52c in the config,
-// runtime/game.c): the gearbox (+0x1c, 1 automatic; +0x08 "GEAR": the smarter automatic) and the
+// runtime/game.c): the gearbox (+0x1c, 1 automatic; +0x3f 'G': the smarter automatic) and the
 // Car Tuning's 7 floats (+0x40), as -100..100 % from the game's defaults and ranges (0x55d024,
 // 0x55d040, 0x55d05c in nfs3.exe); tu is null when it's the defaults. f: as laps.mjs FLAG has them.
-// The config copy is taken before the race sets "GEAR", so a smarter automatic reads as the game's
-// automatic here: laps driven with it have always said so themselves (FLAG.gears).
-export const BLOCK_AT = 0x19ec, TUNE_AT = BLOCK_AT + 0x40, GEAR_ON = 0x52414547;
+// Builds before 2026-12-08 marked it with "GEAR" at +0x08, which the file loses (the game puts the
+// car's 16-byte key over +0x00..+0x0f): their replays drive the game's automatic when played, and a
+// smarter automatic reads as the game's here. withGears puts the mark in those (laps driven with it
+// have always said so themselves, FLAG.gears).
+export const BLOCK_AT = 0x19ec, TUNE_AT = BLOCK_AT + 0x40, GEAR_AT = BLOCK_AT + 0x3f, GEAR_ON = 0x47;
 const TUNE_DEF = [1, 0, 1, 1, 1, 1, 1], TUNE_HI = [2, 0.2, 1.2, 1.15, 1.5, 2, 2], TUNE_LO = [0, -0.2, 0.8, 0.85, 0.5, 0, 0];
 export function replayCar(buf) {
   const v = TUNE_DEF.map((_, i) => buf.readFloatLE(TUNE_AT + 4 * i));
@@ -44,8 +46,15 @@ export function replayCar(buf) {
     const d = x - TUNE_DEF[i], pct = Math.abs(d) <= 1e-4 ? 0 : d > 0 ? d / (TUNE_HI[i] - TUNE_DEF[i]) : d / (TUNE_DEF[i] - TUNE_LO[i]);
     return Math.round(Math.max(-1, Math.min(1, pct)) * 100) || 0;
   });
-  const gb = buf.readUInt32LE(BLOCK_AT + 0x1c) !== 1 ? 512 : buf.readUInt32LE(BLOCK_AT + 0x08) === GEAR_ON ? 32 : 1024;
+  const gb = buf.readUInt32LE(BLOCK_AT + 0x1c) !== 1 ? 512 : buf[GEAR_AT] === GEAR_ON ? 32 : 1024;
   return { f: gb | (tu ? 256 : 0), ...(tu ? { tu } : {}) };
+}
+// a replay of a race driven with the smarter automatic (its laps say so), with the mark in player
+// 1's block (an automatic's, the padding byte still free); the same bytes when it's there or can't be
+export function withGears(buf) {
+  if (buf.length !== REPLAY_SIZE || buf[GEAR_AT] || buf.readUInt32LE(BLOCK_AT + 0x1c) !== 1) return buf;
+  const out = Buffer.from(buf); out[GEAR_AT] = GEAR_ON;
+  return out;
 }
 const PER_HOUR = 30;
 const ID = /^[a-z0-9]{8,16}$/;
@@ -135,6 +144,7 @@ export function createReplays(dir, { players, laps }) {
     if (!id || !have.has(id)) { res.writeHead(404).end('not found'); return; }
     let body;
     try { body = gunzipSync(readFileSync(file(id))); } catch { res.writeHead(404).end('not found'); return; }
+    if (laps.lapsOfRace(id).some((r) => r.f & 32)) body = withGears(body);   // driven with the smarter automatic
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream', 'Content-Length': body.length, 'Cache-Control': 'public, max-age=86400',
       'Content-Disposition': `attachment; filename="nfs3-${id}.rp3"`, 'Cross-Origin-Resource-Policy': 'same-origin',
