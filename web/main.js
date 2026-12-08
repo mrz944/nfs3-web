@@ -546,7 +546,7 @@ function setupSettings() {
   for (const el of els) el.addEventListener(el.type === 'range' ? 'input' : 'change', () => {
     const k = el.dataset.set;
     settings[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
-    if (k === 'quality') { try { localStorage.removeItem('nfs3.maxScale'); } catch {} }   // a fresh limit: the page lowers it again if it must
+    if (k === 'quality') { try { localStorage.removeItem(SCALE_KEY); } catch {} }   // a fresh limit: the page lowers it again if it must
     save(); draw();
   });
   $('set-reset').addEventListener('click', () => { Object.assign(settings, SETTINGS_DEFAULT); save(); draw(); });
@@ -1543,22 +1543,27 @@ async function deviceInfo() {
 // It also lowers the render scale when the GPU can't keep up: the game's picture (its resolution,
 // Options) is drawn a whole number of times over to fill the screen, up to the Sharpness setting
 // (Auto: 3x), and at 1x it can still be drawn smaller (0.75x, 0.5x) and scaled up: a weak GPU on a
-// big screen keeps its frame rate in dust and city streets. If frames are ready but the screen
-// doesn't take them in time, the next lower step is used and remembered in this browser until a
-// Sharpness is chosen again. ?scale=N forces one.
+// big screen keeps its frame rate in dust and city streets. If, in a race, the screen shows well
+// under 60 frames a second for 6 s running, with frames ready but not taken in time and no
+// loading stall among them, the next lower step is used and remembered in this browser until a
+// Sharpness is chosen again. Menus (640x480) are never drawn below 1x. ?scale=N forces one.
+// (Until 8 December the test was looser and lowered fast machines in menus and loading screens:
+// what it stored under nfs3.maxScale is dropped.)
 const hitch = { raf: 0, game: 0, frames: 0, lastFresh: 0, mainMs: 0, mainMax: 0, intervals: [] };
-const SCALE_STEPS = [4, 3, 2, 1, 0.75, 0.5];
+const SCALE_STEPS = [4, 3, 2, 1, 0.75];
+const SCALE_KEY = 'nfs3.renderLimit';
+try { localStorage.removeItem('nfs3.maxScale'); } catch {}
 const forcedScale = () => { try { return Number(new URLSearchParams(location.search).get('scale')) || 0; } catch { return 0; } };
 const savedScale = () => {
   if (forcedScale()) return forcedScale();
   const top = Number(settings.quality) || 3;
-  let low = 0; try { low = Number(localStorage.getItem('nfs3.maxScale')) || 0; } catch {}
+  let low = 0; try { low = Number(localStorage.getItem(SCALE_KEY)) || 0; } catch {}
   return low ? Math.min(top, low) : top;
 };
 function startPerfLog(mod) {
   if (net.id) log(`net: room ${net.room} (${net.info?.name || ''}) as "${$('pname')?.value || ''}" id ${net.id}`);
   const forced = !!forcedScale();
-  let maxScale = savedScale(), slow = 0;
+  let maxScale = savedScale(), slow = 0, applied = maxScale;
   mod._rt_gpu_set_max_scale(maxScale);
   log(`perf: render scale limit ${maxScale}${forced ? ' (fixed: ?scale)' : ` (Sharpness ${settings.quality})`}`);
   const stats = () => { const p = mod._rt_gpu_stats() >> 3; return Array.from(mod.HEAPF64.subarray(p, p + 6)); };
@@ -1569,11 +1574,17 @@ function startPerfLog(mod) {
     busy.on = true;
   } catch {}
   let t = performance.now(), prev = stats();
+  // a limit under 1x is for races: the menus' 640x480 picture stays at 1x (looked at 4 times a second)
+  const small = () => { const [, , , sc, , fh] = stats(); return sc > 0 && fh / sc <= 480; };
+  setInterval(() => {
+    const want = maxScale < 1 && small() ? 1 : maxScale;
+    if (want !== applied) { applied = want; mod._rt_gpu_set_max_scale(want); }
+  }, 250);
   setInterval(() => {
     const now = performance.now(), secs = (now - t) / 1000; t = now;
     const cur = stats(), [pub, rep, wait] = cur.map((v, i) => v - prev[i]); prev = cur;
     const [, , , scale, fw, fh] = cur;
-    if (scale > 0 && fw && fh) canvasCap = { w: Math.round(fw / scale * maxScale), h: Math.round(fh / scale * maxScale) };
+    if (scale > 0 && fw && fh) canvasCap = { w: Math.round(fw / scale * applied), h: Math.round(fh / scale * applied) };
     const shown = hitch.frames / secs, made = pub / secs, waitShare = wait / (secs * 1000);
     const iv = hitch.intervals.sort((a, b) => a - b), hz = iv.length > 10 ? 1000 / iv[Math.floor(iv.length * 0.1)] : 60;
     const visible = document.visibilityState === 'visible';
@@ -1584,13 +1595,15 @@ function startPerfLog(mod) {
       + (net.id ? ' | ' + net.pageLoad() + ' | ' + (net.netStats().join(' | ') || 'no peers') : ''));
     Object.assign(busy, { n: 0, ms: 0, max: 0 });
     // frames are waiting for the screen, but the screen runs well below its refresh rate: GPU-bound
-    const gpuBound = visible && hitch.lastFresh && shown < hz * 0.9 && (waitShare > 0.2 || rep > secs * 3);
+    // (not in menus, not across a loading stall, and well under 60 fps whatever the refresh rate
+    // measures: its estimate jitters, a 60 Hz screen can read 70)
+    const race = scale > 0 && fh / scale > 480, stall = hitch.game > 250;
+    const gpuBound = visible && race && !stall && hitch.lastFresh && shown > 5 && shown < 50 && shown < hz * 0.85 && (waitShare > 0.2 || rep > secs * 3);
     slow = gpuBound ? slow + 1 : 0;
     const lower = SCALE_STEPS.find((v) => v < scale);
-    if (!forced && slow >= 2 && lower && lower < maxScale) {          // (an older game build stays at 1x: once)
+    if (!forced && slow >= 3 && lower && lower < maxScale) {          // (an older game build stays at 1x: once)
       maxScale = lower; slow = 0;
-      mod._rt_gpu_set_max_scale(maxScale);
-      try { localStorage.setItem('nfs3.maxScale', String(maxScale)); } catch {}
+      try { localStorage.setItem(SCALE_KEY, String(maxScale)); } catch {}
       log(`perf: GPU can't keep up (${Math.round(shown)} fps at ${fw}x${fh}), render scale lowered to ${maxScale}`);
     }
     Object.assign(hitch, { raf: 0, game: 0, frames: 0, mainMs: 0, mainMax: 0, intervals: [] });
