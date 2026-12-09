@@ -2032,7 +2032,8 @@ function setupOnline() {
 // speedrun tuning, with its sliders), driving assists (with which), the car's
 // model code, the lap, the race's laps and the time in the game's 1/64 s ticks; a cheat code
 // on adds 128. They go to /__lap (laps.mjs), with 64 when mods are on; the start page shows the
-// boards from /__laps: the standard ones and, apart, cheats & mods.
+// boards from /__laps: Stock, Open (/__laps?hide=bits without some kinds of laps) and, apart,
+// cheats & mods.
 const TRACKS = ['Hometown', 'Redrock Ridge', 'Atlantica', 'Rocky Pass', 'Country Woods', 'Lost Canyons', 'Aquatica', 'The Summit', 'Empire City'];
 const CARS = {
   '456g': 'Ferrari 456M GT', amd7: 'Aston Martin DB7', corv: 'Chevrolet Corvette', cout: 'Lamborghini Countach', diab: 'Lamborghini Diablo SV',
@@ -2074,7 +2075,7 @@ function reportLap(track, flags, code, lap, laps, ticks, tu, as) {
       if (d?.p) { playerIs(d); race.sent++; try { localStorage.setItem('nfs3.lapAt', String(Date.now())); } catch {} }
       // the name was another player's: the lap counts under this player's own name (laps.mjs)
       if (d?.taken && d?.n) { log(`lap records: sent as ${d.n} (${d.taken} is another player's name)`); nameTaken(d.taken, d.n); }
-      if (d?.best) log(`lap records: a new best lap for ${d?.n || n}${d.apart ? ' on the cheats & mods boards' : ''}`);
+      if (d?.best || d?.stock) log(`lap records: a new best lap for ${d?.n || n}${d.apart ? ' on the cheats & mods boards' : d.best && d.stock ? ' (Open and Stock)' : d.stock ? ' on the Stock board' : ''}`);
     }).catch(() => {});
 }
 // Lap Records' two tabs: the boards and the most active players
@@ -2090,15 +2091,41 @@ function setupRecordTabs() {
 function setupLaps() {
   setupRecordTabs();
   const sel = $('laps-track');
-  // kind: '' the standard boards, ':x' cheats & mods (laps.mjs)
-  let data = null, dir = 'f', want = '2', kind = '';
+  // kind: '' Open, ':s' Stock, ':x' cheats & mods (laps.mjs); hides: what Open and Stock leave out
+  // (laps.mjs HIDE bits: 1 assists, 2 tuning, 4 the smarter automatic, 8 instant steering,
+  // 16 weather, 32 mirrored; Stock is Open without the first three, and can hide the others);
+  // onlys: weather and mirrored can be the only laps shown instead (a click: hidden, a second:
+  // only those, a third: all). The board then from /__laps?hide=&only= (open)
+  const STOCK = 1 | 2 | 4, STOCK_CAN = 8 | 16 | 32, ONLY_CAN = 16 | 32;
+  let data = null, open = null, dir = 'f', want = '2', kind = '';
+  const hides = { '': 0, ':s': 0 }, onlys = { '': 0, ':s': 0 };
   try {
     want = localStorage.getItem('nfs3.lapsTrack') || want; dir = localStorage.getItem('nfs3.lapsDir') === 'b' ? 'b' : 'f';
-    kind = localStorage.getItem('nfs3.lapsKind') === ':x' ? ':x' : '';
+    kind = [':s', ':x'].find((k) => k === localStorage.getItem('nfs3.lapsKind')) || '';
+    hides[''] = (Number(localStorage.getItem('nfs3.lapsHide')) | 0) & 63;
+    hides[':s'] = (Number(localStorage.getItem('nfs3.lapsHideStock')) | 0) & STOCK_CAN;
+    onlys[''] = (Number(localStorage.getItem('nfs3.lapsOnly')) | 0) & ONLY_CAN & ~hides[''];
+    onlys[':s'] = (Number(localStorage.getItem('nfs3.lapsOnlyStock')) | 0) & ONLY_CAN & ~hides[':s'];
   } catch {}
   for (const b of $('laps-dir').children) b.classList.toggle('on', b.dataset.d === dir);
-  for (const b of $('laps-kind').children) b.classList.toggle('on', b.dataset.k === kind);
-  const board = (t, d) => data?.boards?.[`${t}:${d}${kind}`] || [];
+  const showKind = () => {
+    for (const b of $('laps-kind').children) b.classList.toggle('on', b.dataset.k === kind);
+    $('laps-hide').hidden = kind === ':x';
+    for (const b of $('laps-hide').querySelectorAll('button')) {
+      const h = Number(b.dataset.h), off = !!(hides[kind] & h), only = !!(onlys[kind] & h);
+      b.dataset.t ||= b.textContent; b.dataset.title ||= b.title;
+      b.hidden = kind === ':s' && !(STOCK_CAN & h);
+      b.textContent = (only ? 'only ' : '') + b.dataset.t;
+      b.title = `${b.dataset.title}: ${off ? 'hidden' : only ? 'only these laps' : 'shown'}. Click to ${off && ONLY_CAN & h ? 'show only these laps' : off || only ? 'show all' : 'hide them'}.`;
+      b.classList.toggle('on', off); b.classList.toggle('only', only); b.setAttribute('aria-pressed', String(off || only));
+    }
+  };
+  showKind();
+  // the query for the board on show ('': the board as /__laps has it)
+  const query = () => !(kind in hides) || !(hides[kind] || onlys[kind]) ? '' : `hide=${(kind === ':s' ? STOCK : 0) | hides[kind]}&only=${onlys[kind]}`;
+  const board = (t, d) => (query() ? open?.q === query() && open.boards[`${t}:${d}`] : data?.boards?.[`${t}:${d}${kind}`]) || [];
+  const named = (bits, and) => ['assists', 'tuning', 'the smarter automatic', 'instant steering', 'weather', 'a mirrored track'].filter((_, i) => bits & (1 << i)).join(and ? ' and ' : ', ');
+  const filterText = () => `${hides[kind] ? ` without ${named(hides[kind])}` : ''}${onlys[kind] ? ` with ${named(onlys[kind], true)}` : ''}`;
   function options() {
     const ids = new Set(TRACKS.map((_, i) => i));
     for (const k of Object.keys(data?.boards || {})) ids.add(Number(k.split(':')[0]));
@@ -2118,7 +2145,8 @@ function setupLaps() {
       el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
       el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...lapTags(r.f, r.tu, r.as),
         ...(r.rp ? [el('a', { className: 'rpl', href: `__replay/${r.rp}.rp3?v=2`, textContent: '▶ replay', title: `The game's replay of ${r.n}'s race: this was lap ${r.lap}${r.laps ? ` of ${r.laps}` : ''}`, onclick: (e) => takeReplay(e, r) })] : []))))
-      : [el('li', { className: 'muted', textContent: `No${kind ? ' cheat code or mods' : ''} laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'} yet.${kind ? '' : ' Finish one and it shows here.'}` })]));
+      : [el('li', { className: 'muted', textContent: query() && open?.q !== query() ? 'Loading…'
+        : `No${kind === ':x' ? ' cheat code or mods' : kind === ':s' ? ' stock' : ''} laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'}${kind in hides ? filterText() : ''} yet.${kind === ':x' ? '' : ' Finish one and it shows here.'}` })]));
     const names = new Set(); for (const b of Object.values(data?.boards || {})) for (const r of b) names.add(r.p || 'n:' + r.n.toLowerCase());
     $('laps-count').textContent = names.size ? `${names.size} player${names.size === 1 ? '' : 's'}` : 'no laps yet';
     teaser(mine);
@@ -2126,7 +2154,7 @@ function setupLaps() {
   // the Play screen's few records: the player's own best laps once they have some, else the
   // records set this week (else the latest ones); a click opens that board
   function teaser(mine) {
-    const all = Object.entries(data?.boards || {}), own = [];
+    const all = Object.entries(data?.boards || {}).filter(([k]) => !k.endsWith(':s')), own = [];
     for (const [k, rows] of all) rows.forEach((r, i) => { if (mine(r)) own.push({ k, r, rank: i + 1 }); });
     const firsts = all.filter(([, rows]) => rows[0]).map(([k, rows]) => ({ k, r: rows[0], rank: 1 })).sort((a, b) => b.r.t - a.r.t);
     const week = firsts.filter((x) => Date.now() - x.r.t < 7 * 864e5);
@@ -2141,10 +2169,10 @@ function setupLaps() {
         el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
         el('span', { className: 'w', textContent: own.length ? `#${rank} · ${carName(r.car)}` : `${r.n} · ${carName(r.car)}` }));
       li.onclick = () => {                         // the board key: track:direction, ':x' cheats & mods
-        want = t; dir = d === 'b' ? 'b' : 'f'; kind = k.endsWith(':x') ? ':x' : '';
-        try { localStorage.setItem('nfs3.lapsTrack', want); localStorage.setItem('nfs3.lapsDir', dir); localStorage.setItem('nfs3.lapsKind', kind); } catch {}
+        want = t; dir = d === 'b' ? 'b' : 'f'; kind = k.endsWith(':x') ? ':x' : ''; hides[''] = onlys[''] = 0;
+        try { localStorage.setItem('nfs3.lapsTrack', want); localStorage.setItem('nfs3.lapsDir', dir); localStorage.setItem('nfs3.lapsKind', kind); localStorage.setItem('nfs3.lapsHide', '0'); localStorage.setItem('nfs3.lapsOnly', '0'); } catch {}
         sel.value = want; for (const b of $('laps-dir').children) b.classList.toggle('on', b.dataset.d === dir);
-        for (const b of $('laps-kind').children) b.classList.toggle('on', b.dataset.k === kind);
+        showKind();
         $('rec-tabs')?.querySelector('[data-t="laps"]')?.click();
         draw(); location.hash = 'records';
       };
@@ -2179,12 +2207,28 @@ function setupLaps() {
   $('laps-kind').onclick = (e) => {
     const k = e.target.dataset?.k; if (k == null) return;
     kind = k; try { localStorage.setItem('nfs3.lapsKind', kind); } catch {}
-    for (const b of $('laps-kind').children) b.classList.toggle('on', b === e.target);
-    options(); draw();
+    showKind(); options(); draw(); pollOpen();
+  };
+  $('laps-hide').onclick = (e) => {
+    const h = Number(e.target.dataset?.h); if (!h || !(kind in hides)) return;
+    if (!(ONLY_CAN & h)) hides[kind] ^= h;
+    else if (onlys[kind] & h) onlys[kind] &= ~h;                     // only these -> all
+    else if (hides[kind] & h) { hides[kind] &= ~h; onlys[kind] |= h; }   // hidden -> only these
+    else hides[kind] |= h;                                            // all -> hidden
+    try {
+      localStorage.setItem(kind ? 'nfs3.lapsHideStock' : 'nfs3.lapsHide', String(hides[kind]));
+      localStorage.setItem(kind ? 'nfs3.lapsOnlyStock' : 'nfs3.lapsOnly', String(onlys[kind]));
+    } catch {}
+    showKind(); options(); draw(); pollOpen();
   };
   $('pname')?.addEventListener('input', () => data && draw());
   document.addEventListener('nfs3-player', () => poll());       // a new name or another player: fresh boards
-  const poll = () => fetch('__laps', { cache: 'no-store' }).then((r) => r.ok && r.json()).then((d) => { if (d) { data = d; options(); draw(); } }).catch(() => {});
+  // the Open boards without what's hidden, when that's the board on show
+  const pollOpen = () => {
+    const q = query(); if (!q) return;
+    fetch(`__laps?${q}`, { cache: 'no-store' }).then((r) => r.ok && r.json()).then((d) => { if (d && query() === q) { open = { q, boards: d.boards || {} }; options(); draw(); } }).catch(() => {});
+  };
+  const poll = () => { pollOpen(); return fetch('__laps', { cache: 'no-store' }).then((r) => r.ok && r.json()).then((d) => { if (d) { data = d; options(); draw(); } }).catch(() => {}); };
   options(); draw(); poll();
   setInterval(() => { if (!gameStarted) poll(); }, 60000);
 }

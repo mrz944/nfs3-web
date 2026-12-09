@@ -517,6 +517,10 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   #top-list .r { color: var(--muted); text-align: right; font-family: var(--px); } #top-list li:nth-child(1) .r { color: var(--gold); } #top-list .f { color: var(--ok); }
   .lapbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .lapkind { margin-bottom: 8px; }
+  .laphide { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: -2px 0 8px; font-size: 11px; } .laphide .muted { margin-right: 2px; }
+  .laphide button { font-size: 12px; padding: 1px 6px; background: #0b1656; color: var(--muted); box-shadow: inset 0 0 0 2px #24348a; clip-path: none; text-shadow: none; }
+  .laphide button.on { background: #8a2424; color: #ffd2d2; box-shadow: none; text-decoration: line-through; }
+  .laphide button.only { background: #1f6b2a; color: #d2ffd8; box-shadow: none; }
   .ltag.cht { background: #8a2424; color: #ffd2d2; }
   #laps-track { flex: 1 1 160px; min-width: 0; background: #010624; color: var(--text); border: 0; border-radius: 0; padding: 5px 7px; font: 13px var(--ui); box-shadow: inset 2px 2px 0 #000, inset -2px -2px 0 #34489c; }
   #laps-list { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12px; }
@@ -771,15 +775,16 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
         <div class="pb">
           <div id="rec-tabs" class="tabs big" role="tablist"><button data-t="laps" class="on" role="tab">Lap Records</button><button data-t="active" role="tab">Most Active</button></div>
           <div id="rec-laps">
-          <div id="laps-kind" class="tabs lapkind"><button data-k="" class="on">Standard</button><button data-k=":x" title="Laps driven with cheat codes or mods on">Cheats &amp; mods</button></div>
+          <div id="laps-kind" class="tabs lapkind"><button data-k=":s" title="Manual or automatic gearbox, instant steering allowed; no tuning, smarter automatic or driving assists">Stock</button><button data-k="" class="on" title="Every lap without cheat codes or mods">Open</button><button data-k=":x" title="Laps driven with cheat codes or mods on">Cheats &amp; mods</button></div>
+          <div id="laps-hide" class="laphide" hidden><span class="muted">Filter</span><button data-h="1" title="Driving assists: traction, braking or collision recovery (and laps whose assists aren't known)">AID</button><button data-h="2" title="A tuned car">TUN</button><button data-h="4" title="The smarter automatic gearbox">AT+</button><button data-h="8" title="Instant steering">IS</button><button data-h="16" title="Weather (rain or snow)">WTH</button><button data-h="32" title="A mirrored track">MIR</button></div>
           <div class="lapbar">
             <select id="laps-track" aria-label="Track"></select>
             <div id="laps-dir" class="tabs"><button data-d="f" class="on">Forward</button><button data-d="b">Backward</button></div>
           </div>
           <ol id="laps-list"></ol>
           <p id="laps-note" hidden></p>
-          <details class="lapnote muted"><summary>Each player's best lap, from any race you finish a lap in. Laps with cheat codes or mods on have their own boards.</summary>
-            Single race, tournament, knockout, pursuit or online all count. Laps driven with cheat codes (like GOFAST) or mods on are under <b>Cheats &amp; mods</b>. <b>▶ replay</b>: the game's replay of the race the lap was in, to watch in your game.
+          <details class="lapnote muted"><summary>Each player's best lap, from any race you finish a lap in. Stock, Open, and laps with cheat codes or mods on their own.</summary>
+            Single race, tournament, knockout, pursuit or online all count. <b>Stock</b>: the manual or the game's automatic gearbox, instant steering allowed; no Car Tuning, smarter automatic or driving assists (traction, braking, collision recovery: best line and the navigator are fine); it can hide laps with instant steering, weather or a mirrored track. <b>Open</b>: every lap without cheat codes or mods; it can hide laps driven with assists, tuning, the smarter automatic, instant steering, weather or a mirrored track, to show each player's best of the rest. On both, weather and mirrored go hidden on a click, and on a second click show only those laps (both: laps with weather on a mirrored track). Laps from before 9 December whose assists aren't known (no replay kept) count as assisted: on Open only, until driven again. A lap counts on each board it fits. Laps driven with cheat codes (like GOFAST) or mods on are under <b>Cheats &amp; mods</b>. <b>▶ replay</b>: the game's replay of the race the lap was in, to watch in your game.
             Tags: <span class="ltag">MT</span> manual gearbox, <span class="ltag">AT</span> automatic, <span class="ltag">AT+</span> smarter automatic, <span class="ltag">IS</span> instant steering, <span class="ltag">TUN</span> tuned car, <span class="ltag">AID</span> driving assists (hover a tag for the details), <span class="ltag">MIR</span> mirrored, <span class="ltag">NGT</span> night, <span class="ltag">WTH</span> weather, <span class="ltag cht">CHT</span> cheat code, <span class="ltag">MOD</span> mods.</details>
           </div>
           <div id="rec-active" hidden>
