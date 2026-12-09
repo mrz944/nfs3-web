@@ -2,6 +2,11 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-09", "items": [
+      ["new", "Lap records have three boards: Stock, Open and Cheats & mods. Stock is for laps with the manual or automatic gearbox and no Car Tuning, smarter automatic (AT+) or driving assists (traction, braking, collision recovery); instant steering is allowed. Open is the old standard board, every lap without cheat codes or mods. A lap counts on each board it fits."],
+      ["new", "Lap records filters: Open can hide laps with assists, tuning, AT+, instant steering, weather or a mirrored track, and shows each player's best of the rest. Stock can hide instant steering, weather and mirrored laps. Click weather or mirror twice to see only those laps, or both for weather on a mirrored track."],
+      ["fixed", "Online rooms with AI opponents set to None sometimes raced with a full grid of AI cars, every other race."]
+    ] },
     { "date": "2026-12-08", "items": [
       ["new", "Lap records show the car's gearbox: MT manual, AT automatic, AT+ the smarter automatic. Online rooms tag each player's gearbox the same way."],
       ["new", "Lap records tag laps driven in a tuned car with TUN, whether tuned with the speedrun tuning option or on the game's own Car Tuning screen. Hover over TUN to see the car's settings. Older laps get both tags from the game's replay of their race, where it's still kept."],
