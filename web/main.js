@@ -1865,11 +1865,13 @@ function setupOnline() {
     // the game's autopilot walks its menus with this (runtime/autopilot.c)
     // the game's list positions (runtime/autopilot.c): class A, B, C, unlimited; none, one, full
     // grid; normal, aggressive; AI cars none, class A, B, C; traffic on, off; gearbox manual, automatic
-    const pos = (v, list) => Math.max(0, list.indexOf(v));
+    // AI cars none when there are no AI opponents: the game's race menu (0x44be60) keeps the two in
+    // step, and AI cars changing on their own to a class while opponents are none brings a full grid
+    const pos = (v, list) => Math.max(0, list.indexOf(v)), opp = pos(r.opp, ['none', 'one', 'full']);
     const my = net.lobby?.members?.[net.id] || {};
     const race = [`type=${r.type === 'pursuit' ? 3 : 0}`, `track=${r.track | 0}`, `laps=${r.laps | 0}`, `back=${r.dir === 'back' ? 1 : 0}`, `mirror=${r.mirror ? 1 : 0}`, `night=${r.night ? 1 : 0}`, `weather=${r.weather ? 1 : 0}`,
-      `cls=${pos(r.cls, ['A', 'B', 'C', 'any'])}`, `opp=${pos(r.opp, ['none', 'one', 'full'])}`, `skill=${pos(r.oppSkill, ['normal', 'aggressive'])}`,
-      `aicar=${pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
+      `cls=${pos(r.cls, ['A', 'B', 'C', 'any'])}`, `opp=${opp}`, `skill=${pos(r.oppSkill, ['normal', 'aggressive'])}`,
+      `aicar=${opp ? pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1 : 0}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
       `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
     const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`];
     parkOnStart = false;                                            // a new race while the game loads: it's for this one
