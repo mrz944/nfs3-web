@@ -154,9 +154,9 @@ void net_deliver(const uint8_t src[6], const uint8_t *p, int len) {
  * controls packet (06 00 + 4 bytes) straight to the other and waits for the other's, so both
  * games are held in lockstep by each other. Which one hosts comes from the game (MY_INDEX:
  * 0 on the host, the player's number on a client), and then the same rules apply: each game
- * is the authority for its own car, the host for the AI cars, and the steady beat paces the
- * other player's controls on both machines (a late one gets a stand-in), so a hitch on one
- * machine no longer freezes the other. */
+ * is the authority for its own car, the host for the AI cars. The steady beat stays out of
+ * two-player races (starts_stream: a pause or a restart broke them for good); RT_PACE_DUO=1
+ * turns it on there again for tests, pacing the other player's controls on both machines. */
 #define CAR_TABLE 0x5efac8u
 #define MY_INDEX 0x7a2278u                /* the game's own player number (16 bits): 0 = the host, -2 while joining */
 #define CAR_STATE 0x98u
@@ -448,8 +448,8 @@ int net_take_controls(CPU *c) {
  * silent longer than pace_standin does the game wait, as it always did.
  *
  * It runs on the clients only (the host's stream is the one with bundles), on that
- * stream only: another player's own numbered messages pass untouched. In a two-player
- * race it runs on both machines, on the other player's stream of controls packets.
+ * stream only: another player's own numbered messages pass untouched. Two-player races
+ * have no bundles and run without it (see starts_stream; RT_PACE_DUO=1 for tests).
  *
  * Numbering: the game sees our own sequence (pq_v), one per packet handed on,
  * stand-ins included, so a stand-in never collides with a real message that
@@ -503,8 +503,19 @@ static int is_bundle(const uint8_t *p, int len) { return len == 47 && p[14] == 0
 static int is_ctl(const uint8_t *p, int len) { return len == 20 && p[14] == 0x06; }    /* one player's controls */
 static int pq_duo;                        /* the stream is the other player's controls (two players), not bundles */
 static int is_beat(const uint8_t *p, int len) { return pq_duo ? is_ctl(p, len) : is_bundle(p, len); }
-/* a stream that may start here: the host's bundles, or (two players: we send ours) the other's controls */
-static int starts_stream(const uint8_t *p, int len) { return is_bundle(p, len) || (is_ctl(p, len) && tnow() - my_ctl_t < 1.0); }
+/* a stream that may start here: the host's bundles, or (two players: we send ours, and RT_PACE_DUO=1)
+ * the other's controls. Not in two-player races by default (2026-12-17): there both games paced each
+ * other, and a pause or a restart broke the race for good. Each game handed the other's numbers to
+ * stand-ins while the other was paused, dropped the real ones as late when they came, and the two
+ * stayed out of step: 0.6-0.8 s freezes every two seconds until the race ended (native: a 6 s pause
+ * by the host; players: 16 of 40 two-player races over Dec 14-16). Without stand-ins the race never
+ * resumed. The game's own lockstep comes back from a pause at once and handles 30 ms of jitter with
+ * gaps of 60 ms at most (32 ms paced). */
+static int pace_duo = -1;
+static int starts_stream(const uint8_t *p, int len) {
+    if (pace_duo < 0) pace_duo = getenv("RT_PACE_DUO") && atoi(getenv("RT_PACE_DUO")) != 0;
+    return is_bundle(p, len) || (pace_duo && is_ctl(p, len) && tnow() - my_ctl_t < 1.0);
+}
 static void pace_reset(void) { memset(pq, 0, sizeof pq); pq_on = 0; pq_last_len = 0; pq_head = 0; pq_stalled = 0; pq_rate_on = 0; }
 /* r: does the host's number follow on from the ones we had (or is it a new connection)? */
 static int follows(uint8_t r) { return ((r - pq_rlast) & 0x7f) < 64; }
