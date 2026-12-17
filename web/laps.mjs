@@ -32,7 +32,8 @@
 // 4 traction, 8 best line, 16 navigator). Races driven before laps carried these (builds before
 // 2026-12-08, 2026-12-09 for the assists) get them from the game's replay of the race
 // (replays.mjs, its config copy), listed in cars.jsonl next to the laps ({t, race, f: the
-// gearbox, tuned and assists flags, tu, as}; a later line for a race adds the assists).
+// gearbox, tuned and assists flags, tu, as: 0 for none}; a later line for a race adds the
+// assists, see assistsRead).
 // A replay played in the game isn't a race: builds before 2026-11-18 sent its laps as the
 // watcher's (runtime/game.c now doesn't). A race whose every lap is, to the tick, the same lap of
 // an earlier race (same track, settings and car) is such a replay, and doesn't count (copies).
@@ -54,7 +55,11 @@ const TOP = 20;
 export const HIDE = { assists: 1, tuned: 2, gears: 4, instant: 8, weather: 16, mirrored: 32 };   // what the Open board can hide
 const STOCK = HIDE.assists | HIDE.tuned | HIDE.gears;                  // the Stock board: Open without these
 const AIDS = 1 | 2 | 4;                // assists that count (as bits): braking, collision recovery, traction
-const ASSISTS_SINCE = '2026-12-08T22:46:08Z';   // the first build that sent its laps' assists (lap b)
+export const ASSISTS_SINCE = '2026-12-08T22:46:08Z';   // the first build that sent its laps' assists (lap b)
+// cars.jsonl lines say the race's assists if they have as (0: none), or came after the replays'
+// assists were read (2026-12-08 23:44:13 CET): the ones before that read the gearbox and tuning only
+const ASSISTS_READ = 1796769853564;
+export const assistsRead = (c) => Number.isInteger(c?.as) || c?.t >= ASSISTS_READ;
 // a car's tuning as laps carry it: 7 sliders, -100..100 % from the game's default
 export const okAssists = (as) => Number.isInteger(as) && as >= 1 && as <= 31;
 export const okTuning = (tu) => Array.isArray(tu) && tu.length === 7 && tu.every((v) => Number.isInteger(v) && v >= -100 && v <= 100);
@@ -113,23 +118,26 @@ export function createLaps(dir, players) {
     }
   } catch {}
   const carsFile = join(dir, 'cars.jsonl');
-  const okSetup = (c) => Number.isInteger(c?.f) && !(c.f & ~SETUP) && (!(c.f & FLAG.tuned) || okTuning(c.tu)) && (!(c.f & FLAG.assists) || okAssists(c.as));
-  const setupFrom = (c) => ({ f: c.f, ...(c.f & FLAG.tuned ? { tu: c.tu } : {}), ...(c.f & FLAG.assists ? { as: c.as } : {}) });
+  const okSetup = (c) => Number.isInteger(c?.f) && !(c.f & ~SETUP) && (!(c.f & FLAG.tuned) || okTuning(c.tu))
+    && (c.f & FLAG.assists ? okAssists(c.as) : c.as === undefined || c.as === 0);
+  // {f, tu, as, ak: its assists are known (as 0: none)}
+  const setupFrom = (c, ak) => ({ f: c.f, ...(c.f & FLAG.tuned ? { tu: c.tu } : {}), ...(c.f & FLAG.assists ? { as: c.as } : {}), ...(ak ? { ak: true } : {}) });
   try {
     for (const line of readFileSync(carsFile, 'utf8').split('\n')) {
       if (!line) continue;
-      try { const c = JSON.parse(line); if (c.race && okSetup(c)) setups.set(c.race, setupFrom(c)); } catch {}
+      try { const c = JSON.parse(line); if (c.race && okSetup(c)) setups.set(c.race, setupFrom(c, assistsRead(c) || setups.get(c.race)?.ak)); } catch {}
     }
   } catch {}
-  // a race's car as its replay shows it (laps from builds before 2026-12-08 don't say), or the
-  // assists of one listed without them (before 2026-12-09); false if known
+  // a race's car as its replay shows it (laps from builds before 2026-12-08 don't say), with its
+  // assists (as, 0: none); or the assists of one listed without them; false if known
   function carSetup(race, c) {
-    if (!race || !okSetup(c)) return false;
+    if (!race || !okSetup(c) || !Number.isInteger(c.as)) return false;
     const had = setups.get(race);
-    if (had && (had.f & FLAG.assists || !(c.f & FLAG.assists))) return false;
-    const s = had ? { ...had, f: had.f | FLAG.assists, as: c.as } : setupFrom(c);
+    if (had?.ak) return false;
+    const s = had ? { ...had, f: had.f | (c.f & FLAG.assists), ...(c.as ? { as: c.as } : {}), ak: true } : setupFrom(c, true);
     setups.set(race, s);
-    try { appendFileSync(carsFile, JSON.stringify({ t: Date.now(), race, ...s }) + '\n'); } catch (e) { console.log('[laps] cars write failed:', e.message); }
+    const { ak, ...line } = s;
+    try { appendFileSync(carsFile, JSON.stringify({ t: Date.now(), race, ...line, as: s.as | 0 }) + '\n'); } catch (e) { console.log('[laps] cars write failed:', e.message); }
     cache = null; json = null;
     return true;
   }
@@ -158,7 +166,7 @@ export function createLaps(dir, players) {
   const tuningOf = (r) => (r.f & FLAG.tuned && r.tu) || setupOf(r)?.tu || null;
   const assistsOf = (r) => (r.f & FLAG.assists ? r.as | 0 : 0) | (setupOf(r)?.as | 0);
   // its assists are known: sent with it, or its race's replay was read (replays.mjs, lap-cars.mjs)
-  const assistsKnown = (r) => String(r.b || '') >= ASSISTS_SINCE || hasRp(r) || (!!r.race && setups.has(r.race));
+  const assistsKnown = (r) => String(r.b || '') >= ASSISTS_SINCE || hasRp(r) || !!setupOf(r)?.ak;
   // what the Open board's filters see in a lap (HIDE bits)
   const kindOf = (r, f) => ((assistsOf(r) & AIDS) || !assistsKnown(r) ? HIDE.assists : 0) | (f & FLAG.tuned ? HIDE.tuned : 0)
     | (f & FLAG.gears ? HIDE.gears : 0) | (f & FLAG.instant ? HIDE.instant : 0) | (f & FLAG.weather ? HIDE.weather : 0) | (f & FLAG.mirrored ? HIDE.mirrored : 0);

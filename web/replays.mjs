@@ -17,6 +17,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync,
 import { join } from 'node:path';
 import { clientIp, notOurPage } from './relay.mjs';
 import { TOKEN } from './players.mjs';
+import { ASSISTS_SINCE } from './laps.mjs';
 
 export const REPLAY_SIZE = 0x296f8, CONFIG_SIZE = 0x20f0;
 // race settings in the config copy at the start of the file (0x6fd4ac.. - 0x6fbb40, game.c):
@@ -115,9 +116,11 @@ export function createReplays(dir, { players, laps }) {
         send(res, 409, { error: 'cheat', why }); return;
       }
       // the car's gearbox, tuning and driving assists, for laps from a build that didn't send them
-      // (laps.mjs); laps that sent their tuning sent the rest but (before 2026-12-09) the assists
-      const car = replayCar(buf), set = own.some((l) => l.tu) ? (car.as ? { f: 2048, as: car.as } : null) : car;
-      if (set && laps.carSetup(race, set)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, car setup from the replay: flags ${set.f}${set.tu ? `, tuning ${set.tu.join(' ')}` : ''}${set.as ? `, assists ${set.as}` : ''}`);
+      // (laps.mjs); laps that sent their tuning sent the rest but (before 2026-12-09) the assists.
+      // None (as 0) is listed too: the replay may go, what it showed stays
+      const car = replayCar(buf), as = car.as || 0, sent = own.every((l) => String(l.b || '') >= ASSISTS_SINCE);
+      const set = own.some((l) => l.tu) ? (sent ? null : { f: as ? 2048 : 0, as }) : { ...car, as };
+      if (set && laps.carSetup(race, set)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, car setup from the replay: flags ${set.f}${set.tu ? `, tuning ${set.tu.join(' ')}` : ''}, assists ${set.as || 'none'}`);
       if (have.has(race)) { send(res, 200, { ok: true, had: true }); return; }
       try {
         writeFileSync(file(race) + '.tmp', gzipSync(buf, { level: 9 }));
