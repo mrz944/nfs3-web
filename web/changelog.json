@@ -2,6 +2,12 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-17", "items": [
+      ["improved", "Two-player online races run smoother again: each game evens out the other player's moves, so a hiccup on either connection no longer makes both cars stutter, and a lost packet no longer holds the race up. Reload the page to get it; the other player gets it when they reload too."]
+    ] },
+    { "date": "2026-12-16", "items": [
+      ["fixed", "Two-player online races stuttered for the rest of the race after one player paused or restarted it, freezing for most of a second every two seconds. They now go on smoothly after a pause."]
+    ] },
     { "date": "2026-12-09", "items": [
       ["new", "Lap records have three boards: Stock, Open and Cheats & mods. Stock is for laps with the manual or automatic gearbox and no Car Tuning, smarter automatic (AT+) or driving assists (traction, braking, collision recovery); instant steering is allowed. Open is the old standard board, every lap without cheat codes or mods. A lap counts on each board it fits."],
       ["new", "Lap records filters: Open can hide laps with assists, tuning, AT+, instant steering, weather or a mirrored track, and shows each player's best of the rest. Stock can hide instant steering, weather and mirrored laps. Click weather or mirror twice to see only those laps, or both for weather on a mirrored track."],
