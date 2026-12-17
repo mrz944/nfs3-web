@@ -154,9 +154,9 @@ void net_deliver(const uint8_t src[6], const uint8_t *p, int len) {
  * controls packet (06 00 + 4 bytes) straight to the other and waits for the other's, so both
  * games are held in lockstep by each other. Which one hosts comes from the game (MY_INDEX:
  * 0 on the host, the player's number on a client), and then the same rules apply: each game
- * is the authority for its own car, the host for the AI cars. The steady beat stays out of
- * two-player races (starts_stream: a pause or a restart broke them for good); RT_PACE_DUO=1
- * turns it on there again for tests, pacing the other player's controls on both machines. */
+ * is the authority for its own car, the host for the AI cars, and the steady beat paces the
+ * other player's controls on both machines: its buffer, and stand-ins only for a lost packet
+ * (starts_stream), so a short hitch is smoothed over and a pause doesn't break the race. */
 #define CAR_TABLE 0x5efac8u
 #define MY_INDEX 0x7a2278u                /* the game's own player number (16 bits): 0 = the host, -2 while joining */
 #define CAR_STATE 0x98u
@@ -448,8 +448,8 @@ int net_take_controls(CPU *c) {
  * silent longer than pace_standin does the game wait, as it always did.
  *
  * It runs on the clients only (the host's stream is the one with bundles), on that
- * stream only: another player's own numbered messages pass untouched. Two-player races
- * have no bundles and run without it (see starts_stream; RT_PACE_DUO=1 for tests).
+ * stream only: another player's own numbered messages pass untouched. In a two-player
+ * race it runs on both machines, on the other player's controls (starts_stream).
  *
  * Numbering: the game sees our own sequence (pq_v), one per packet handed on,
  * stand-ins included, so a stand-in never collides with a real message that
@@ -469,7 +469,7 @@ int net_take_controls(CPU *c) {
  * RT_PACE=buffer_ms[:standin_ms] (default 40:250, 0 = off). */
 #define PQ 128                            /* the numbers run 0..127 */
 #define SEQ(x) ((uint8_t)((x) & 0x7f))
-static struct { int have; double arrived; uint8_t src[6]; uint8_t p[64]; int len; } pq[PQ];
+static struct { int have, msg; double arrived; uint8_t src[6]; uint8_t p[64]; int len; } pq[PQ];   /* msg: a reliable message, not a beat */
 static uint8_t pq_seen[16];               /* the host's numbers taken in lately */
 static uint8_t pq_unacked[16];            /* ...and not yet named in an ack to the host (it resends a number
                                            * until it is named, so every one we got is named once) */
@@ -503,18 +503,36 @@ static int is_bundle(const uint8_t *p, int len) { return len == 47 && p[14] == 0
 static int is_ctl(const uint8_t *p, int len) { return len == 20 && p[14] == 0x06; }    /* one player's controls */
 static int pq_duo;                        /* the stream is the other player's controls (two players), not bundles */
 static int is_beat(const uint8_t *p, int len) { return pq_duo ? is_ctl(p, len) : is_bundle(p, len); }
-/* a stream that may start here: the host's bundles, or (two players: we send ours, and RT_PACE_DUO=1)
- * the other's controls. Not in two-player races by default (2026-12-17): there both games paced each
- * other, and a pause or a restart broke the race for good. Each game handed the other's numbers to
- * stand-ins while the other was paused, dropped the real ones as late when they came, and the two
- * stayed out of step: 0.6-0.8 s freezes every two seconds until the race ended (native: a 6 s pause
- * by the host; players: 16 of 40 two-player races over Dec 14-16). Without stand-ins the race never
- * resumed. The game's own lockstep comes back from a pause at once and handles 30 ms of jitter with
- * gaps of 60 ms at most (32 ms paced). */
+/* a stream that may start here: the host's bundles, or (two players: we send ours) the other's controls.
+ * Two-player races: RT_PACE_DUO=1 (default) the buffer, stand-ins only for holes (hole); 0 no steady
+ * beat at all; 2 stand-ins whenever the next is missing (tests). Those broke two-player races for good after a pause or a restart
+ * (2026-12-17): each game handed the paused player's numbers to stand-ins, dropped the real ones as
+ * late when they came, and the two stayed out of step: 0.6-0.8 s freezes every two seconds until the
+ * race ended (players: 16 of 40 two-player races over Dec 14-16). Now it keeps the beat even (native,
+ * 80 ms jitter: gaps of 36 ms at most against 103 ms without it; 3% loss and 50 ms jitter: 72 against
+ * 103) and comes back from a pause at once, since the other's messages keep their place among its
+ * controls (pace_take). */
 static int pace_duo = -1;
+static int duo_mode(void) {
+    if (pace_duo < 0) { const char *e = getenv("RT_PACE_DUO"); pace_duo = e ? atoi(e) : 1; }
+    return pace_duo;
+}
 static int starts_stream(const uint8_t *p, int len) {
-    if (pace_duo < 0) pace_duo = getenv("RT_PACE_DUO") && atoi(getenv("RT_PACE_DUO")) != 0;
-    return is_bundle(p, len) || (pace_duo && is_ctl(p, len) && tnow() - my_ctl_t < 1.0);
+    return is_bundle(p, len) || (duo_mode() && is_ctl(p, len) && tnow() - my_ctl_t < 1.0);
+}
+/* two players: a stand-in only for a hole, a lost (or held up) packet while a later one has been in hand
+ * a buffer's time, so the other game is still running. Never while the other is silent (paused): those
+ * stand-ins took its numbers and put the two games out of step for good. */
+static int hole(void) {
+    double now = tnow();
+    for (int k = 1; k < 32; k++) { uint8_t i = SEQ(pq_rrel + k); if (pq[i].have) return !pq[i].msg && now - pq[i].arrived >= pq_buf; }
+    return 0;
+}
+/* two players, nothing to give yet: when a later packet is in hand but younger than the buffer, the
+ * time it becomes a hole (the stall's wait would last until the next arrival, and skip it) */
+static double hole_at(void) {
+    for (int k = 1; k < 32; k++) { uint8_t i = SEQ(pq_rrel + k); if (pq[i].have) return pq[i].msg ? 0 : pq[i].arrived + pq_buf; }
+    return 0;
 }
 static void pace_reset(void) { memset(pq, 0, sizeof pq); pq_on = 0; pq_last_len = 0; pq_head = 0; pq_stalled = 0; pq_rate_on = 0; }
 /* r: does the host's number follow on from the ones we had (or is it a new connection)? */
@@ -546,6 +564,17 @@ static void *pace_main(void *unused) {
     pthread_mutex_lock(&pq_mu);
     for (;;) {
         if (!pq_on) { pthread_cond_wait(&pq_cv, &pq_mu); continue; }
+        if (pq[pq_rrel].have && pq[pq_rrel].msg) {  /* a message next in line: on it goes at once, in its place, no beat used */
+            uint8_t out[64], src[6]; int len = pq[pq_rrel].len;
+            memcpy(out, pq[pq_rrel].p, (size_t)len); memcpy(src, pq[pq_rrel].src, 6); pq[pq_rrel].have = pq[pq_rrel].msg = 0;
+            pq_rlast = pq_rrel; renumber(out, len); pstat.msgs++;
+            pq_rrel = SEQ(pq_rrel + 1); clr_seen(SEQ(pq_rrel + 64));
+            pthread_mutex_unlock(&pq_mu);
+            sync_in(src, out + 4, len - 4);
+            queue_pkt(src, out, len, "in ");
+            pthread_mutex_lock(&pq_mu);
+            continue;
+        }
         double now = tnow();
         if (pq_t - now > 0.0003) { wait_until(pq_t); continue; }
         uint8_t out[64], src[6]; int len, real;
@@ -554,18 +583,20 @@ static void *pace_main(void *unused) {
             pq_head += (now - pq[pq_rrel].arrived - pq_head) * 0.1;
             memcpy(pq_last, out, (size_t)len); pq_last_len = len; memcpy(pq_last_src, src, 6); pq_last_real = now;
             pq_rlast = pq_rrel; pstat.real++;
-        } else if (pq_last_len && now - pq_last_real < pace_standin) {
+        } else if (pq_last_len && now - pq_last_real < pace_standin && (!pq_duo || duo_mode() >= 2 || hole())) {   /* (two players: holes only) */
             real = 0; len = pq_last_len; memcpy(out, pq_last, (size_t)len); memcpy(src, pq_last_src, 6);
             out[11] = pq_last_ack; pstat.standin++;
+        } else if (pq_duo && pq_last_len && now - pq_last_real < pace_standin && hole_at() > now) {
+            wait_until(hole_at()); continue;   /* a later one in hand: a hole once it has waited a buffer's time */
         } else {                               /* nothing to give: the game waits, as it always did */
             if (!pq_stalled) { pq_stalled = 1; pq_stall_t = now; pstat.stalls++; }
             pthread_cond_wait(&pq_cv, &pq_mu);
             if (!pq_on) continue;
             /* go on from the first bundle that came after the stall began (the one we waited for may never come) */
             /* (the ones skipped are let go: left in hand they came round again 128 numbers on, four
-             * seconds old, and went to the game as real) */
+             * seconds old, as a hole's proof or as real controls) */
             for (int k = 0; k < 32; k++) if (pq[SEQ(pq_rrel + k)].have && pq[SEQ(pq_rrel + k)].arrived >= pq_stall_t) {
-                for (int j = 0; j < k; j++) pq[SEQ(pq_rrel + j)].have = 0;
+                for (int j = 0; j < k; j++) pq[SEQ(pq_rrel + j)].have = pq[SEQ(pq_rrel + j)].msg = 0;
                 pq_rrel = SEQ(pq_rrel + k); pq_t = tnow(); break;
             }
             continue;
@@ -621,10 +652,40 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
     if (bundle && !stream) { pace_start(r, now, src); pq_duo = !is_bundle(p, len); }   /* a new stream */
     trace_pkt("in>", src, (uint16_t)(p[0] << 8 | p[1]), (uint16_t)(p[2] << 8 | p[3]), p + 4, len - 4);
     if (bundle || stream) pq_arrival = now;
-    if (seen(r)) { pstat.dup++; pthread_mutex_unlock(&pq_mu); return 1; }  /* resent: we had it (or a stand-in did) */
+    if (seen(r)) {                                                          /* resent: we had it (or a stand-in did) */
+        /* two players: the host resends until an ack names it, so a resend means our ack was lost: name it
+         * again (named once only, a lost ack froze the race for good: 5% loss, native) */
+        pstat.dup++;
+        if (pq_duo && pstat.real) {
+            set_unacked(r);
+            /* ...and its ack goes on to the game, as a resend of the last number it had: with its
+             * window full the other game only resends, its newer acks ride on those alone, and
+             * swallowed here they never came (5% loss, native: both games waited for good) */
+            if (((p[11] - pq_last_ack) & 0x7f) < 64) pq_last_ack = SEQ(p[11]);
+            uint8_t out[MAXPKT + 4]; memcpy(out, p, (size_t)len);
+            out[10] = SEQ(pq_v - 1); out[12] = out[13] = 0;
+            uint16_t c = game_crc(out + 8, len - 8); out[12] = (uint8_t)(c >> 8); out[13] = (uint8_t)c;
+            pthread_mutex_unlock(&pq_mu);
+            queue_pkt(src, out, len, "in=");
+            return 1;
+        }
+        pthread_mutex_unlock(&pq_mu); return 1;
+    }
     set_seen(r); set_unacked(r); clr_seen(SEQ(r + 64));
     if (((p[11] - pq_last_ack) & 0x7f) < 64 || !pstat.real) pq_last_ack = SEQ(p[11]);
-    if (!is_beat(p, len)) {                                                  /* a reliable message: on it goes, with our next number */
+    int d = (r - pq_rrel) & 0x7f; if (d >= 64) d -= 128;
+    if (!is_beat(p, len) && pq_duo && stream && pq_on && d >= 0 && d <= 32) {
+        /* a reliable message while beats are in hand: it waits its turn behind them (pace_main hands
+         * it on at once when it is next, no beat used). Passed on at once, it overtook them: the
+         * two-player pause message reached the other game before the controls it follows, that
+         * game didn't pause and ran on, and the race froze when it went on (RT_PACE=40:0). Two-player
+         * streams only: with bundles (three or more players) they still pass at once, as before. */
+        pq[r].have = 1; pq[r].msg = 1; pq[r].arrived = now; pq[r].len = len; memcpy(pq[r].p, p, (size_t)len); memcpy(pq[r].src, src, 6);
+        pthread_cond_signal(&pq_cv);
+        pthread_mutex_unlock(&pq_mu);
+        return 1;
+    }
+    if (!is_beat(p, len)) {                                                  /* a reliable message between races: on it goes, with our next number */
         uint8_t out[MAXPKT + 4]; memcpy(out, p, (size_t)len);
         if (((r - pq_rlast) & 0x7f) < 64) pq_rlast = r;
         renumber(out, len); pstat.msgs++;
@@ -633,7 +694,6 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
         queue_pkt(src, out, len, "in ");
         return 1;
     }
-    int d = (r - pq_rrel) & 0x7f; if (d >= 64) d -= 128;
     if (d < 0) {                                                             /* late: a stand-in went in its place; keep more in hand */
         pstat.late++; pq_late_t = now; if (pq_buf < PACE_BUF_MAX) pq_buf += 0.010;
         pthread_mutex_unlock(&pq_mu); return 1;
@@ -648,7 +708,7 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
             pq_rate_t = now; pq_rate_seq = r;
         }
     }
-    pq[r].have = 1; pq[r].arrived = now; pq[r].len = len; memcpy(pq[r].p, p, (size_t)len); memcpy(pq[r].src, src, 6);
+    pq[r].have = 1; pq[r].msg = 0; pq[r].arrived = now; pq[r].len = len; memcpy(pq[r].p, p, (size_t)len); memcpy(pq[r].src, src, 6);
     pthread_cond_signal(&pq_cv);
     pthread_mutex_unlock(&pq_mu);
     return 1;
