@@ -2152,25 +2152,32 @@ function setupLaps() {
     teaser(mine);
   }
   // the Play screen's few records: the player's own best laps once they have some, else the
-  // records set this week (else the latest ones); a click opens that board
+  // records set this week (else the latest ones), Stock boards' included; a click opens that board
   function teaser(mine) {
-    const all = Object.entries(data?.boards || {}).filter(([k]) => !k.endsWith(':s')), own = [];
+    const all = Object.entries(data?.boards || {}), own = [];
     for (const [k, rows] of all) rows.forEach((r, i) => { if (mine(r)) own.push({ k, r, rank: i + 1 }); });
-    const firsts = all.filter(([, rows]) => rows[0]).map(([k, rows]) => ({ k, r: rows[0], rank: 1 })).sort((a, b) => b.r.t - a.r.t);
+    // a lap on both Open and Stock (a stock lap counts on each) shows once: where it ranks best,
+    // Open on a tie
+    const stock = (k) => k.endsWith(':s');
+    const once = (list) => { const had = new Set(); return list.filter(({ k, r }) => {
+      const id = `${k.split(':', 2).join(':')} ${r.p || r.n} ${r.ticks} ${r.t}`; return !had.has(id) && had.add(id); }); };
+    const firsts = once(all.filter(([, rows]) => rows[0]).map(([k, rows]) => ({ k, r: rows[0], rank: 1 })).sort((a, b) => b.r.t - a.r.t || stock(a.k) - stock(b.k)));
     const week = firsts.filter((x) => Date.now() - x.r.t < 7 * 864e5);
-    const [items, title] = own.length ? [own.sort((a, b) => a.rank - b.rank || b.r.t - a.r.t), 'Your best laps']
+    const [items, title] = own.length ? [once(own.sort((a, b) => a.rank - b.rank || stock(a.k) - stock(b.k) || b.r.t - a.r.t)), 'Your best laps']
       : week.length ? [week, 'Lap records this week'] : [firsts, 'Latest lap records'];
     $('home-laps-none').hidden = items.length > 0;
     $('home-laps-title').textContent = items.length ? title : 'Lap Records';
-    $('home-laps-list').replaceChildren(...items.slice(0, 5).map(({ k, r, rank }) => {
+    $('home-laps-list').replaceChildren(...items.slice(0, 10).map(({ k, r, rank }) => {
       const [t, d] = k.split(':');
       const li = el('li', { title: 'Open this board' },
         el('span', { className: 't', textContent: `${trackName(Number(t))}${d === 'b' ? ' backward' : ''}` }),
         el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
-        el('span', { className: 'w', textContent: own.length ? `#${rank} · ${carName(r.car)}` : `${r.n} · ${carName(r.car)}` }));
+        el('span', { className: 'w' }, ...(stock(k) ? [lapTag([0, 'STOCK', 'on the Stock board'])] : []),   // (first: the text gives way)
+          own.length ? ` #${rank} · ${carName(r.car)}` : ` ${r.n} · ${carName(r.car)}`));
       li.onclick = () => {                         // the board key: track:direction, ':x' cheats & mods
-        want = t; dir = d === 'b' ? 'b' : 'f'; kind = k.endsWith(':x') ? ':x' : ''; hides[''] = onlys[''] = 0;
-        try { localStorage.setItem('nfs3.lapsTrack', want); localStorage.setItem('nfs3.lapsDir', dir); localStorage.setItem('nfs3.lapsKind', kind); localStorage.setItem('nfs3.lapsHide', '0'); localStorage.setItem('nfs3.lapsOnly', '0'); } catch {}
+        want = t; dir = d === 'b' ? 'b' : 'f'; kind = k.endsWith(':x') ? ':x' : stock(k) ? ':s' : '';
+        const sfx = stock(k) ? 'Stock' : ''; if (kind in hides) hides[kind] = onlys[kind] = 0;   // the board unfiltered
+        try { localStorage.setItem('nfs3.lapsTrack', want); localStorage.setItem('nfs3.lapsDir', dir); localStorage.setItem('nfs3.lapsKind', kind); if (kind in hides) { localStorage.setItem('nfs3.lapsHide' + sfx, '0'); localStorage.setItem('nfs3.lapsOnly' + sfx, '0'); } } catch {}
         sel.value = want; for (const b of $('laps-dir').children) b.classList.toggle('on', b.dataset.d === dir);
         showKind();
         $('rec-tabs')?.querySelector('[data-t="laps"]')?.click();
@@ -2270,7 +2277,7 @@ function setupActivity() {
     const led = (id, n) => $(id)?.replaceChildren(...String(Math.min(999, n || 0)).padStart(3, '0').split('').map((c) => el('i', { textContent: c })));
     led('now-site', Math.max(d.site || 0, d.racing + d.lobby, 1));            // at least this page
     led('now-online', d.racing + d.lobby); led('now-rooms', d.rooms);
-    const week = (d.top?.['7d'] || []).slice(0, 5);
+    const week = (d.top?.['7d'] || []).slice(0, 10);
     $('home-top-list')?.replaceChildren(...(week.length ? week.map((r, i) => el('li', {}, el('span', { className: 'r', textContent: i + 1 }), el('span', { className: 'n', textContent: r.n }),
       el('span', { className: 'f', textContent: r.min >= 60 ? `${Math.floor(r.min / 60)} h ${r.min % 60} min` : `${r.min} min` })))
       : [el('li', { className: 'muted', textContent: 'Nobody has raced this week yet.' })]));
