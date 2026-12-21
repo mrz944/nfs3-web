@@ -228,7 +228,7 @@ onRoomCreated((r) => push.roomOpened(r));
 const daily = dailyAt ? dailyRace(dailyAt, (m) => push.notify(m)) : null;
 if (dailyAt && !daily) { console.error('--daily needs HH:MM, or several: HH:MM,HH:MM'); process.exit(1); }
 // open rooms on Discord (discord.mjs): only where build/discord/ has a token and alerts.json
-createAlerts(join(data, 'discord'), { site: 'https://nfs3.xyz/', list: listedRooms }).start();
+createAlerts(join(data, 'discord'), { site: 'https://nfs3.xyz/', game: 'NFS III', list: listedRooms }).start();
 
 // start page activity (/__live): who is online now, the most active players (time spent in
 // online games, from relay.mjs play-*.jsonl; per player, under the current name, or per name

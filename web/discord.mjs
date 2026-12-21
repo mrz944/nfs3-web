@@ -1,5 +1,6 @@
 // Open rooms on Discord: while a room anyone can join waits for players, the site's bot keeps a
-// message with its link in one channel. No dependencies.
+// message with its link in one channel. No dependencies. The same file in all three games' sites,
+// which share the channel: each message names its game.
 //
 // <dir>/token is the bot's token and <dir>/alerts.json is {"channel": "<channel id>"} (build/discord/,
 // never committed; docs/discord.md). Without both nothing is sent: the log says what would have been.
@@ -8,7 +9,7 @@
 // the room (players, racing) and goes away with it, so the channel never fills up with closed rooms.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mask, TRACKS } from './lobby.mjs';
+import { mask, SPEC } from './lobby.mjs';
 
 export const ALERT = { waitMs: 30e3, gapMs: 10 * 60e3, tickMs: 15e3 };
 
@@ -17,15 +18,17 @@ export const ALERT = { waitMs: 30e3, gapMs: 10 * 60e3, tickMs: 15e3 };
 const safe = (s) => mask(String(s ?? '')).replace(/[^\p{L}\p{N} _-]/gu, '').replace(/_/g, '\\_').trim().slice(0, 40) || 'A player';
 const open = (r) => !r.locked && r.players.length > 0 && r.players.length < r.max;
 
-export function alertText(r, site) {
-  const n = r.players.length, track = TRACKS[r.race?.track], who = safe(r.host);
-  const race = [r.race?.type === 'pursuit' ? 'Hot Pursuit' : 'Single Race', track, r.race?.laps && `${r.race.laps} laps`].filter(Boolean).join(' · ');
-  if (r.racing || !['waiting', 'countdown'].includes(r.race?.phase)) return `🏁 **${who}**'s room is racing now (${n} of ${r.max} players). Join for the next one: <${site}#room=${r.code}>`;
-  return `🚦 **${who}** is waiting for someone to race: ${race}. ${n} of ${r.max} players.\nJoin: <${site}#room=${r.code}>`;
+// what the room's race setting reads as in the lobby (not every game has every setting)
+const label = (r, key) => SPEC.find((s) => s.key === key)?.opts.find(([v]) => v === r.race?.[key])?.[1];
+export function alertText(r, site, game) {
+  const n = r.players.length, who = safe(r.host), laps = label(r, 'laps');
+  const race = [label(r, 'type'), label(r, 'track'), laps && `${laps} laps`].filter(Boolean).join(' · ');
+  if (r.racing || !['waiting', 'countdown'].includes(r.race?.phase)) return `🏁 **${game}**: **${who}**'s room is racing now (${n} of ${r.max} players). Join for the next one: <${site}#room=${r.code}>`;
+  return `🚦 **${game}**: **${who}** is waiting for someone to race: ${race}. ${n} of ${r.max} players.\nJoin: <${site}#room=${r.code}>`;
 }
 
 // list(): the listed rooms (relay.mjs listedRooms). fetchFn, now: for the tests.
-export function createAlerts(dir, { site, list, fetchFn = fetch, now = Date.now, log = console.log }) {
+export function createAlerts(dir, { site, game, list, fetchFn = fetch, now = Date.now, log = console.log }) {
   const read = (f) => { try { return readFileSync(join(dir, f), 'utf8').trim(); } catch { return ''; } };
   const token = read('token');
   let channel = ''; try { channel = String(JSON.parse(read('alerts.json')).channel || ''); } catch {}
@@ -62,7 +65,7 @@ export function createAlerts(dir, { site, list, fetchFn = fetch, now = Date.now,
           if (cur.code) log(`[discord] ${cur.code} closed: message removed`);
           cur = null; keep();
         } else {
-          const text = alertText(r, site);
+          const text = alertText(r, site, game);
           if (text !== cur.text) { if (on) await api('PATCH', '/' + cur.id, say(text)); cur.text = text; }
         }
       }
@@ -70,7 +73,7 @@ export function createAlerts(dir, { site, list, fetchFn = fetch, now = Date.now,
         const r = rooms.filter((r) => open(r) && !r.racing && r.race?.phase === 'waiting' && !seen.has(r.code) && now() - r.created >= ALERT.waitMs)
           .sort((a, b) => b.players.length - a.players.length || a.created - b.created)[0];
         if (r) {
-          const text = alertText(r, site);
+          const text = alertText(r, site, game);
           last = now(); seen.add(r.code);                          // also when it fails: no retry storm
           const id = on ? (await (await api('POST', '', say(text))).json()).id : 'dry';
           cur = { id, code: r.code, text }; keep();

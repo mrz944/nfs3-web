@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dailyRace } from '../web/push.mjs';
 import { ALERT, alertText, createAlerts } from '../web/discord.mjs';
+import { DEFAULT_RACE, SPEC } from '../web/lobby.mjs';
 
 let failed = 0, passed = 0;
 const check = (ok, what) => { if (ok) passed++; else { failed++; console.log(`  FAIL ${what}`); } };
@@ -24,18 +25,18 @@ const day = (h, m = 0, d = 10) => new Date(2027, 0, d, h, m).getTime();
   check(late.next() === day(23, 30, 10), 'a race before midnight is still on after it');
 }
 
-const room = (code, o = {}) => ({ code, name: 'x', host: 'Ann', locked: false, max: 8, created: 0, racing: false, players: [{ name: 'Ann' }], race: { phase: 'waiting', type: 'single', track: 0, laps: 2 }, ...o });
+const room = (code, o = {}) => ({ code, name: 'x', host: 'Ann', locked: false, max: 8, created: 0, racing: false, players: [{ name: 'Ann' }], race: { ...DEFAULT_RACE, phase: 'waiting' }, ...o });
 { // ---- the text can't carry a mention, a link or formatting
-  const s = alertText(room('abc', { host: '@everyone [x](https://evil.example) **b** <@1>', name: 'https://evil.example' }), 'https://s/');
+  const s = alertText(room('abc', { host: '@everyone [x](https://evil.example) **b** <@1>', name: 'https://evil.example' }), 'https://s/', 'GAME');
   check(!/@|evil\.example|\]\(|<@/.test(s), `unsafe text: ${s}`);
-  check(s.includes('<https://s/#room=abc>') && s.includes('Hometown'), `link and track: ${s}`);
+  check(s.includes('<https://s/#room=abc>') && s.includes('GAME') && s.includes(SPEC.find((x) => x.key === 'track').opts[0][1]) && s.includes('2 laps'), `link and track: ${s}`);
 }
 { // ---- the message's life
   const dir = mkdtempSync(join(tmpdir(), 'alerts-'));
   writeFileSync(join(dir, 'token'), 'T'); writeFileSync(join(dir, 'alerts.json'), '{"channel":"123"}');
   let t = 1e6, rooms = [], calls = [], status = 200, id = 100;
   const fetchFn = async (url, o) => { calls.push([o.method, url.split('/messages')[1], o.body && JSON.parse(o.body)]); return { ok: status < 400, status, json: async () => ({ id: String(++id) }) }; };
-  const make = () => createAlerts(dir, { site: 'https://s/', list: () => rooms, fetchFn, now: () => t, log() {} });
+  const make = () => createAlerts(dir, { site: 'https://s/', game: 'GAME', list: () => rooms, fetchFn, now: () => t, log() {} });
   const a = make(), step = async (ms = 0) => { t += ms; calls = []; await a.tick(); return calls.map((c) => c[0]).join(); };
   rooms = [room('r1', { created: t }), room('pw', { locked: true })];
   check(await step() === '', 'a room that just opened waits');
@@ -50,7 +51,7 @@ const room = (code, o = {}) => ({ code, name: 'x', host: 'Ann', locked: false, m
   rooms = []; await step(1); rooms = [room('r3', { created: t })]; status = 429;
   check(await step(ALERT.gapMs) === 'POST', 'tried'); check(await step(15e3) === '', 'told to slow down: quiet');
   rmSync(dir, { recursive: true });
-  const c = createAlerts('/nonexistent', { site: 'https://s/', list: () => [room('r4')], fetchFn, now: () => 1e9, log() {} });
+  const c = createAlerts('/nonexistent', { site: 'https://s/', game: 'GAME', list: () => [room('r4')], fetchFn, now: () => 1e9, log() {} });
   calls = []; await c.tick(); check(!c.on && calls.length === 0, 'without a token and a channel nothing is sent');
 }
 console.log(`${passed} passed, ${failed} failed`);
