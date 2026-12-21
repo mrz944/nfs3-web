@@ -5,6 +5,7 @@
 // event at the same UTC time and the race follows Polish time.
 //
 //   node tools/discord/daily-event.mjs [HH:MM]      default 20:00
+//   node tools/discord/daily-event.mjs 13:00 --second   the day's other race: an event of its own
 //   node tools/discord/daily-event.mjs --dry        only show what it would do
 //
 // Token and server as in setup.mjs: build/discord/token (or DISCORD_TOKEN), build/discord/state.json.
@@ -13,10 +14,10 @@ import { existsSync, readFileSync } from 'node:fs';
 const DRY = process.argv.includes('--dry');
 const hhmm = process.argv.slice(2).find((a) => /^\d{1,2}:\d{2}$/.test(a)) || '20:00';
 const ZONE = 'Europe/Warsaw';
-const NAME = 'Daily race on nfs3.xyz';
+const NAME = process.argv.includes('--second') ? 'Daily race on nfs3.xyz: second start' : 'Daily race on nfs3.xyz';
 const DESCRIPTION = `Need for Speed III: Hot Pursuit online, in your browser. Every day at the same time: Discord shows it in your own time zone, and so does the start page of nfs3.xyz.
 
-Players from every country are welcome. Open https://nfs3.xyz a few minutes early, join the room on the start page (or make one and post its invite link in #find-a-race) and race. Voice chat in Race 1 if you like.`;
+Players from every country are welcome. Open https://nfs3.xyz/#race a few minutes early: it puts everyone in the same room. Voice chat in Race 1 if you like.`;
 
 const dir = new URL('../../build/discord/', import.meta.url);
 const token = (process.env.DISCORD_TOKEN || (existsSync(new URL('token', dir)) ? readFileSync(new URL('token', dir), 'utf8') : '')).trim();

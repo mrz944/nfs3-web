@@ -46,7 +46,7 @@ export const CHANNELS = [
 
   // racing together: find people here, talk while racing in the voice channels (limit: players per room)
   { key: 'race', kind: 'category', name: 'Race together', was: ['Voice Channels'] },
-  { key: 'lfr', kind: 'text', parent: 'race', name: 'find-a-race', topic: 'Want to race online? Say which game, which track if you like, and when (with your time zone), and post the invite link of your room from the start page. Then hop into a voice channel. Daily race on nfs3.xyz at 20:00 Polish time.' },
+  { key: 'lfr', kind: 'text', parent: 'race', name: 'find-a-race', topic: 'Want to race online? Say which game, which track if you like, and when (with your time zone), and post the invite link of your room from the start page. Then hop into a voice channel. Daily races on nfs3.xyz at 13:00 and 20:00 Polish time.' },
   { key: 'lobby', kind: 'voice', parent: 'race', name: 'Lobby', was: ['General'] },
   { key: 'race1', kind: 'voice', parent: 'race', name: 'Race 1', limit: 8 },
   { key: 'race2', kind: 'voice', parent: 'race', name: 'Race 2', limit: 8 },
@@ -143,7 +143,7 @@ On nfs2se.xyz and nfs3.xyz: turn on *Gamepads and wheels* in Game Settings, pres
 Make a room on the start page (or join one) and share the invite link. Everyone clicks Start Game, then picks the game's network (IPX) mode: one player creates the game, the others join it. Each start page has a step-by-step guide. Up to 8 players per room.
 
 **Is there a daily race?**
-Yes, on nfs3.xyz at 20:00 Polish time (CET/CEST). The start page shows it, and can notify you 10 minutes before.
+Yes, two on nfs3.xyz: at 13:00 and 20:00 Polish time (CET/CEST). The start page shows them in your own time with a Join button, and can notify you 10 minutes before.
 
 **Lap records?**
 nfs2se.xyz and nfs3.xyz list each player's best lap per track and direction on the start page. Laps driven with mods on don't count.
