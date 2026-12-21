@@ -227,7 +227,7 @@ Keyboard controls are the original ones. Click the picture to capture the mouse,
 | `--tailscale [port]` | publish over HTTPS on your tailnet (default port 10000), removed again on exit |
 | `--game DIR` | serve this game folder for automatic download into each browser (no folder picker), including through Funnel |
 | `--funnel [port]` | publish the page, game files and `web/dist/` through Tailscale Funnel, open to everyone. Default public port 443 (no port in the URL), forwarding to the local server port; supported ports 443, 8443 or 10000 |
-| `--daily HH:MM` | a daily race at that time (server clock): countdown on the start page, push notifications 10 minutes before and at the start |
+| `--daily HH:MM[,HH:MM]` | a daily race at that time, or at several (server clock): countdown on the start page, push notifications 10 minutes before and at the start, and a Join button (`/#race`) that puts everyone in the same room |
 | `--relay-tcp PORT\|PATH` | lobby endpoint for native test builds (`RT_NET=…`) |
 | `--data DIR` | keep the server's data in DIR instead of `build/` (for test servers) |
 

@@ -70,3 +70,15 @@ Add a line to `GAMES` in `tools/discord/content.mjs` (tag, emoji, name, year, si
 checkout folder) and run `setup.mjs`: the forum tags, the welcome text and the FAQ's game list
 follow, and `changelog.mjs` reads its `web/changelog.json`. Game-specific FAQ answers are
 written out in `MESSAGES.faq`.
+
+## Open rooms in a channel
+
+While a room anyone can join waits for players, the site's server can keep a message with its link in
+one channel (`web/discord.mjs`): one room at a time, at most one per 10 minutes, removed when the
+room closes. It needs the bot's token in `build/discord/token` and the channel's id in
+`build/discord/alerts.json`, both read when the server starts:
+
+    {"channel": "CHANNEL_ID"}
+
+The bot needs View Channel and Send Messages there. Without the file nothing is sent, and the
+server's log says what would have been (`[discord] would post`). Tests: `node tools/alertstest.mjs`.

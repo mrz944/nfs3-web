@@ -1955,7 +1955,7 @@ function setupOnline() {
 
   // Quick Race (relay.mjs 'quick'): the server picks the fullest room that's waiting for players,
   // or makes one with this player's last race settings
-  $('quick-go').onclick = async () => {
+  const quickRace = async () => {
     if (needName()) return;
     message('');
     $('quick-go').disabled = true;
@@ -1968,6 +1968,17 @@ function setupOnline() {
     } catch (e) { message(e.message); }
     $('quick-go').disabled = false;
     redraw();
+  };
+  $('quick-go').onclick = quickRace;
+  // #race (the daily race's push and its Join button): Quick Race by itself, so everyone who comes
+  // ends up in the same room. The address goes back to #online, so a reload doesn't do it again.
+  const raceFromHash = () => {
+    if (location.hash !== '#race' || $('quick-go').disabled) return;       // not connected yet: connect() asks again
+    history.replaceState(null, '', location.pathname + location.search + '#online');
+    if (net.id || gameStarted) return;
+    if (myName()) { quickRace(); return; }
+    message('Enter your name, then you join the race.'); name.focus();
+    name.addEventListener('change', () => { if (!net.id && myName()) quickRace(); }, { once: true });
   };
   $('show-create').onclick = () => {
     if (needName()) return;
@@ -2018,8 +2029,10 @@ function setupOnline() {
       else { message('Enter your name, then join the room from the invite link.'); name.focus();
         name.addEventListener('change', () => { if (!net.id && roomFromHash() === code) joinRoom(code, savedPass(code), code); }, { once: true }); }
     }
+    raceFromHash();
     redraw();
   }
+  window.addEventListener('hashchange', raceFromHash);
   window.addEventListener('hashchange', () => { const c = roomFromHash(); if (c && c !== net.room && !net.id) joinRoom(c, savedPass(c), c); });
   redraw();
   connect();
@@ -2287,9 +2300,12 @@ function setupActivity() {
       : [el('li', { className: 'muted', textContent: 'No races in this time yet.' })]));
     if (d.daily) {
       const until = d.daily.next - Date.now();
+      const times = [...(d.daily.starts || [d.daily.next])].map((t) => new Date(t)).sort((a, b) => (a.getHours() * 60 + a.getMinutes()) - (b.getHours() * 60 + b.getMinutes()))
+        .map((t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
       $('daily').hidden = false;
-      $('daily').replaceChildren(el('b', { textContent: 'Daily race' }), ` every day at ${new Date(d.daily.next).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} your time · `,
-        el('span', { className: until <= 0 ? 'live' : '', textContent: until <= 0 ? 'on now, join a room!' : `starts in ${fmtIn(until)}` }));
+      $('daily').replaceChildren(el('b', { textContent: 'Daily race' }), ` every day at ${times.join(' and ')} your time · `,
+        el('span', { className: until <= 0 ? 'live' : '', textContent: until <= 0 ? 'on now' : `starts in ${fmtIn(until)}` }),
+        ...(until <= 10 * 60e3 && !net.id ? [' ', el('a', { id: 'daily-join', href: '#race', textContent: 'Join ›' })] : []));   // everyone in one room
     } else $('daily').hidden = true;
     if (d.build && buildInfo?.built && d.build !== buildInfo.built) {
       if (newerBuild !== d.build) { newerBuild = d.build; log(`a newer build is on the server (${d.build}, this page has ${buildInfo.built})`); reloadForUpdate(); }
@@ -2550,7 +2566,7 @@ function showScreen(name, user = false) {
 function setupScreens() {
   const fromHash = (user) => {
     const h = location.hash.slice(1);
-    if (/^room=/.test(h)) showScreen('online');
+    if (/^room=/.test(h) || h === 'race') showScreen('online');
     else if (SCREENS.includes(h)) showScreen(h, user);
     else if (!h) showScreen('play', user);                     // #changelog, #player: dialogs over the screen
   };
