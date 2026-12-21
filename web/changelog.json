@@ -2,6 +2,11 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-21", "items": [
+      ["new", "Two daily races instead of one: at 13:00 and 20:00 Polish time. The Play page shows both in your own time."],
+      ["new", "Joining the daily race takes one click: from 10 minutes before the start, the Join link on the Play page and the notification put everyone in the same room."],
+      ["new", "When someone waits in an open room, our Discord bot posts the join link in #find-a-race, and removes it when the room closes."]
+    ] },
     { "date": "2026-12-19", "items": [
       ["improved", "The Play page's lap records show the Stock boards' records too, tagged STOCK, and list ten instead of five. Most active players list ten too."]
     ] },
