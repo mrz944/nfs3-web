@@ -2,6 +2,9 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-26", "items": [
+      ["new", "Online races say when a connection is slow, and whose: a short line at the bottom of the screen names the host or tells you it is your own connection. The room marks that player as unsteady and says what helps, like a network cable, 5 GHz Wi-Fi or pausing downloads. Being far apart alone does not set it off."]
+    ] },
     { "date": "2026-12-21", "items": [
       ["new", "Two daily races instead of one: at 13:00 and 20:00 Polish time. The Play page shows both in your own time."],
       ["new", "Joining the daily race takes one click: from 10 minutes before the start, the Join link on the Play page and the notification put everyone in the same room."],
