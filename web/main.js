@@ -1585,6 +1585,7 @@ function startPerfLog(mod) {
     const now = performance.now(), secs = (now - t) / 1000; t = now;
     const cur = stats(), [pub, rep, wait] = cur.map((v, i) => v - prev[i]); prev = cur;
     const [, , , scale, fw, fh] = cur;
+    if (scale > 0 && fw && fh) $('touch').style.setProperty('--ar', (fh / fw).toFixed(4));      // the picture's shape, for the touch buttons' row (index.html)
     if (scale > 0 && fw && fh) canvasCap = { w: Math.round(fw / scale * applied), h: Math.round(fh / scale * applied) };
     const shown = hitch.frames / secs, made = pub / secs, waitShare = wait / (secs * 1000);
     const iv = hitch.intervals.sort((a, b) => a - b), hz = iv.length > 10 ? 1000 / iv[Math.floor(iv.length * 0.1)] : 60;
