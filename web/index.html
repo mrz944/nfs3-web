@@ -417,7 +417,7 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
     --t: calc(8px + env(safe-area-inset-top)); --row: var(--t); --S: var(--l); --E: var(--r);
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #touch[data-swap] { direction: rtl; --S: var(--r); --E: var(--l); }
-  body:has(#netbadge:not([hidden])) #touch { --row: calc(var(--t) + 40px); }
+  body.netgame #touch { --row: calc(var(--t) + 40px); }   /* online: under the game's lap time (and #netbadge) */
   #touch *, #screen, #screen * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #touch[hidden], #touch.away { display: none; }
   #touch .tk { position: absolute; pointer-events: auto; touch-action: none; padding: 0; display: grid; place-items: center;
