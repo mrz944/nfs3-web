@@ -1618,7 +1618,6 @@ function startPerfLog(mod) {
 let drawBadge = () => {};
 function showNetBadge() {
   const b = $('netbadge');
-  document.body.classList.add('netgame');
   const draw = drawBadge = () => {
     b.hidden = parked || (!!autoPlan && autoState !== AUTO.FAILED);
     if (b.hidden) return;
