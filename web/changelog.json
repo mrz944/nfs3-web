@@ -4,7 +4,9 @@
   "days": [
     { "date": "2026-12-28", "items": [
       ["new", "Smooth online. A bad connection no longer freezes your race: your game keeps going and the other cars catch up smoothly. It's on by default, and the room's owner can turn it off in the race settings."],
+      ["improved", "Online races with Smooth online on: when a player drops out, their car turns see-through and you drive straight through it instead of crashing into it. It turns solid again if they come back."],
       ["improved", "The page has a new look: a new logo, a night police chase on the front, bolder buttons, and LED-style counters and lap times."],
+      ["fixed", "Online races with three or more players: the car of someone who dropped out could drive on with the gas held. Now it lets go of the controls and rolls to a stop."],
       ["fixed", "On phones, the replay link in Lap Records is no longer cut off."]
     ] },
     { "date": "2026-12-27", "items": [
