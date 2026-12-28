@@ -2,6 +2,10 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-28", "items": [
+      ["improved", "The page has a new look: a new logo, a night police chase on the front, bolder buttons, and LED-style counters and lap times."],
+      ["fixed", "On phones, the replay link in Lap Records is no longer cut off."]
+    ] },
     { "date": "2026-12-27", "items": [
       ["fixed", "Tablets: at 4:3 resolutions like 1024x768 the small buttons for camera, look back, reset and horn no longer cover the lap time either."]
     ] },
