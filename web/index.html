@@ -832,6 +832,7 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
           <div id="laps-hide" class="laphide" hidden><span class="muted">Filter</span><button data-h="1" title="Driving assists: traction, braking or collision recovery (and laps whose assists aren't known)">AID</button><button data-h="2" title="A tuned car">TUN</button><button data-h="4" title="The smarter automatic gearbox">AT+</button><button data-h="8" title="Instant steering">IS</button><button data-h="16" title="Weather (rain or snow)">WTH</button><button data-h="32" title="A mirrored track">MIR</button></div>
           <div class="lapbar">
             <select id="laps-track" aria-label="Track"></select>
+            <div id="laps-class" class="tabs" aria-label="Car class"><button data-c="" class="on" title="Cars of every class">All cars</button><button data-c="A" title="Only class A cars: each player's best lap in one">Class A</button><button data-c="B" title="Only class B cars: each player's best lap in one">Class B</button><button data-c="C" title="Only class C cars: each player's best lap in one">Class C</button></div>
             <div id="laps-dir" class="tabs"><button data-d="f" class="on">Forward</button><button data-d="b">Backward</button></div>
           </div>
           <ol id="laps-list"></ol>

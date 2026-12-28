@@ -23,7 +23,7 @@
 // the game's automatic, instant steering allowed. A lap counts on each board it fits. The Open
 // board can hide those, and instant steering, weather and mirrored laps too, or show only the laps
 // with some (GET /__laps?hide=bits of HIDE&only=bits of HIDE): each player's
-// best lap of the ones left. Laps whose assists aren't known (from builds before ASSISTS_SINCE,
+// best lap of the ones left. All boards can be narrowed to one class of cars (&cls=A, B or C). Laps whose assists aren't known (from builds before ASSISTS_SINCE,
 // with no replay of their race kept) count as driven with assists there, so on Open only. Instant steering (16), the car's gearbox (manual 512, the game's automatic 1024,
 // the smarter automatic 32) and a tuned car (256: the game's Car Tuning or the page's speedrun
 // tuning, runtime/game.c) are tagged on the standard boards. A tuned lap comes with its sliders
@@ -52,6 +52,11 @@ const GEARBOX = FLAG.gears | FLAG.manual | FLAG.auto, SETUP = GEARBOX | FLAG.tun
 const APART = FLAG.mods | FLAG.cheat;   // laps on the cheats & mods boards
 const boardKey = (r, f) => `${r.track}:${f & FLAG.backward ? 'b' : 'f'}${f & APART ? ':x' : ''}`;
 const TOP = 20;
+// each car's class, from its carp.txt in the game ("Car Classification"); a car that isn't here
+// (Knockout, cars from mods) has none and is on the boards of all classes only
+const CLASS = Object.fromEntries(Object.entries({ A: 'diab elni fm50 jxjr lcop lstm merc peln scig', B: '456g corv cout f355 sr42 vcop walm', C: 'amd7 ffal hgts jxk8 jxkr sl60' })
+  .flatMap(([c, l]) => l.split(' ').map((car) => [car, c])));
+export const CLASSES = ['A', 'B', 'C'];
 export const HIDE = { assists: 1, tuned: 2, gears: 4, instant: 8, weather: 16, mirrored: 32 };   // what the Open board can hide
 const STOCK = HIDE.assists | HIDE.tuned | HIDE.gears;                  // the Stock board: Open without these
 const AIDS = 1 | 2 | 4;                // assists that count (as bits): braking, collision recovery, traction
@@ -173,7 +178,7 @@ export function createLaps(dir, players) {
   // the same time again: the lap with a replay
   const better = (r, had) => !had || r.ticks < had.r.ticks || (r.ticks === had.r.ticks && hasRp(r) && !hasRp(had.r));
   // "track:f|b[:x]" -> Map(owner -> best lap); and for the Open boards, each owner's best of each
-  // kind (kinds: "track:f|b" -> Map(owner -> [best of kind 0..63]))
+  // kind and class (kinds: "track:f|b[:x]" -> Map(owner -> [best of kind 0..63 | class << 6, 0 none]))
   function boards() {
     const stamp = `${laps.length}:${players.version}`;
     if (cache && cacheFor === stamp) return cache;
@@ -185,9 +190,8 @@ export function createLaps(dir, players) {
       if (!b.has(key)) b.set(key, new Map());
       const m = b.get(key);
       if (better(r, m.get(o))) m.set(o, { o, r });
-      if (f & APART) continue;
       if (!k.has(key)) k.set(key, new Map());
-      const km = k.get(key), c = kindOf(r, f);
+      const km = k.get(key), c = (f & APART ? 0 : kindOf(r, f)) | (CLASSES.indexOf(CLASS[r.car]) + 1) << 6;
       if (!km.has(o)) km.set(o, []);
       const best = km.get(o);
       if (better(r, best[c])) best[c] = { o, r };
@@ -196,17 +200,19 @@ export function createLaps(dir, players) {
     return b;
   }
   // the Open boards without the laps of these kinds (HIDE bits), and with only the laps of those:
-  // "track:f|b" -> Map(owner -> best)
-  function openWithout(hide, only = 0) {
+  // "track:f|b" -> Map(owner -> best). With a class (1 A, 2 B, 3 C): only its cars' laps, and the
+  // cheats & mods boards (":x") of that class too, whole
+  function openWithout(hide, only = 0, cls = 0) {
     boards();
-    const hk = `${hide}:${only}`;
+    const hk = `${hide}:${only}:${cls}`;
     if (hidden.has(hk)) return hidden.get(hk).b;
     const b = new Map();
     for (const [key, km] of kinds) {
+      const x = key.endsWith(':x'); if (x && !cls) continue;
       const m = new Map();
       for (const [o, best] of km) {
         let pick = null;
-        for (let c = 0; c < best.length; c++) if (best[c] && !(c & hide) && (c & only) === only && better(best[c].r, pick)) pick = best[c];
+        for (const c in best) if ((!cls || c >> 6 === cls) && (x || (!(c & hide) && (c & only) === only)) && better(best[c].r, pick)) pick = best[c];
         if (pick) m.set(o, pick);
       }
       if (m.size) b.set(key, m);
@@ -219,12 +225,12 @@ export function createLaps(dir, players) {
     ...(assistsKnown(r) ? {} : { au: 1 }), ...(r.race && api.hasReplay(r.race) ? { rp: r.race, lap: r.lap, ...(r.laps >= r.lap ? { laps: r.laps } : {}) } : {}) });
   const top = (m) => [...m.values()].sort((x, y) => x.r.ticks - y.r.ticks || x.r.t - y.r.t).slice(0, TOP).map(row);
   // all boards (Open, Stock ":s", cheats & mods ":x"); with hide or only, just those Open boards
-  function boardsJson(hide = 0, only = 0) {
+  function boardsJson(hide = 0, only = 0, cls = 0) {
     const b = boards();
-    if (hide || only) {
-      openWithout(hide, only);
-      const h = hidden.get(`${hide}:${only}`);
-      if (!h.json) { const out = {}; for (const [key, m] of h.b) out[key] = top(m); h.json = JSON.stringify({ boards: out, hide, only }); }
+    if (hide || only || cls) {
+      openWithout(hide, only, cls);
+      const h = hidden.get(`${hide}:${only}:${cls}`);
+      if (!h.json) { const out = {}; for (const [key, m] of h.b) out[key] = top(m); h.json = JSON.stringify({ boards: out, hide, only, ...(cls ? { cls: CLASSES[cls - 1] } : {}) }); }
       return h.json;
     }
     if (json) return json;
@@ -282,7 +288,7 @@ export function createLaps(dir, players) {
   function handleGet(req, res) {
     const q = new URL(req.url, 'http://x').searchParams, bits = (k) => (Number(q.get(k)) | 0) & 63;
     const hide = bits('hide'), only = bits('only') & ~hide;
-    const body = boardsJson(hide, only);
+    const body = boardsJson(hide, only, CLASSES.indexOf(q.get('cls')) + 1);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin' });
     res.end(body);
   }

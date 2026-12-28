@@ -2137,11 +2137,12 @@ function setupLaps() {
   // onlys: weather and mirrored can be the only laps shown instead (a click: hidden, a second:
   // only those, a third: all). The board then from /__laps?hide=&only= (open)
   const STOCK = 1 | 2 | 4, STOCK_CAN = 8 | 16 | 32, ONLY_CAN = 16 | 32;
-  let data = null, open = null, dir = 'f', want = '2', kind = '';
+  let data = null, open = null, dir = 'f', want = '2', kind = '', cls = '';     // cls: only cars of class A, B or C (/__laps?cls=)
   const hides = { '': 0, ':s': 0 }, onlys = { '': 0, ':s': 0 };
   try {
     want = localStorage.getItem('nfs3.lapsTrack') || want; dir = localStorage.getItem('nfs3.lapsDir') === 'b' ? 'b' : 'f';
     kind = [':s', ':x'].find((k) => k === localStorage.getItem('nfs3.lapsKind')) || '';
+    cls = ['A', 'B', 'C'].find((c) => c === localStorage.getItem('nfs3.lapsClass')) || '';
     hides[''] = (Number(localStorage.getItem('nfs3.lapsHide')) | 0) & 63;
     hides[':s'] = (Number(localStorage.getItem('nfs3.lapsHideStock')) | 0) & STOCK_CAN;
     onlys[''] = (Number(localStorage.getItem('nfs3.lapsOnly')) | 0) & ONLY_CAN & ~hides[''];
@@ -2150,6 +2151,7 @@ function setupLaps() {
   for (const b of $('laps-dir').children) b.classList.toggle('on', b.dataset.d === dir);
   const showKind = () => {
     for (const b of $('laps-kind').children) b.classList.toggle('on', b.dataset.k === kind);
+    for (const b of $('laps-class').children) b.classList.toggle('on', b.dataset.c === cls);
     $('laps-hide').hidden = kind === ':x';
     for (const b of $('laps-hide').querySelectorAll('button')) {
       const h = Number(b.dataset.h), off = !!(hides[kind] & h), only = !!(onlys[kind] & h);
@@ -2162,8 +2164,9 @@ function setupLaps() {
   };
   showKind();
   // the query for the board on show ('': the board as /__laps has it)
-  const query = () => !(kind in hides) || !(hides[kind] || onlys[kind]) ? '' : `hide=${(kind === ':s' ? STOCK : 0) | hides[kind]}&only=${onlys[kind]}`;
-  const board = (t, d) => (query() ? open?.q === query() && open.boards[`${t}:${d}`] : data?.boards?.[`${t}:${d}${kind}`]) || [];
+  const query = () => !(kind in hides) ? (cls ? `cls=${cls}` : '') : !(hides[kind] || onlys[kind] || cls) ? ''
+    : `hide=${(kind === ':s' ? STOCK : 0) | hides[kind]}&only=${onlys[kind]}${cls ? `&cls=${cls}` : ''}`;
+  const board = (t, d) => (query() ? open?.q === query() && open.boards[`${t}:${d}${kind === ':x' ? kind : ''}`] : data?.boards?.[`${t}:${d}${kind}`]) || [];
   const named = (bits, and) => ['assists', 'tuning', 'the smarter automatic', 'instant steering', 'weather', 'a mirrored track'].filter((_, i) => bits & (1 << i)).join(and ? ' and ' : ', ');
   const filterText = () => `${hides[kind] ? ` without ${named(hides[kind])}` : ''}${onlys[kind] ? ` with ${named(onlys[kind], true)}` : ''}`;
   function options() {
@@ -2186,7 +2189,7 @@ function setupLaps() {
       el('span', { className: 'c', textContent: carName(r.car), title: age(r.t) }, ...lapTags(r.f, r.tu, r.as),
         ...(r.rp ? [el('a', { className: 'rpl', href: `__replay/${r.rp}.rp3?v=2`, textContent: '▶ replay', title: `The game's replay of ${r.n}'s race: this was lap ${r.lap}${r.laps ? ` of ${r.laps}` : ''}`, onclick: (e) => takeReplay(e, r) })] : []))))
       : [el('li', { className: 'muted', textContent: query() && open?.q !== query() ? 'Loading…'
-        : `No${kind === ':x' ? ' cheat code or mods' : kind === ':s' ? ' stock' : ''} laps on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'}${kind in hides ? filterText() : ''} yet.${kind === ':x' ? '' : ' Finish one and it shows here.'}` })]));
+        : `No${kind === ':x' ? ' cheat code or mods' : kind === ':s' ? ' stock' : ''} laps${cls ? ` in class ${cls} cars` : ''} on ${trackName(Number(sel.value))} ${dir === 'b' ? 'backward' : 'forward'}${kind in hides ? filterText() : ''} yet.${kind === ':x' ? '' : ' Finish one and it shows here.'}` })]));
     const names = new Set(); for (const b of Object.values(data?.boards || {})) for (const r of b) names.add(r.p || 'n:' + r.n.toLowerCase());
     $('laps-count').textContent = names.size ? `${names.size} player${names.size === 1 ? '' : 's'}` : 'no laps yet';
     teaser(mine);
@@ -2216,6 +2219,7 @@ function setupLaps() {
           own.length ? ` #${rank} · ${carName(r.car)}` : ` ${r.n} · ${carName(r.car)}`));
       li.onclick = () => {                         // the board key: track:direction, ':x' cheats & mods
         want = t; dir = d === 'b' ? 'b' : 'f'; kind = k.endsWith(':x') ? ':x' : stock(k) ? ':s' : '';
+        cls = ''; try { localStorage.setItem('nfs3.lapsClass', ''); } catch {}
         const sfx = stock(k) ? 'Stock' : ''; if (kind in hides) hides[kind] = onlys[kind] = 0;   // the board unfiltered
         try { localStorage.setItem('nfs3.lapsTrack', want); localStorage.setItem('nfs3.lapsDir', dir); localStorage.setItem('nfs3.lapsKind', kind); if (kind in hides) { localStorage.setItem('nfs3.lapsHide' + sfx, '0'); localStorage.setItem('nfs3.lapsOnly' + sfx, '0'); } } catch {}
         sel.value = want; for (const b of $('laps-dir').children) b.classList.toggle('on', b.dataset.d === dir);
@@ -2254,6 +2258,11 @@ function setupLaps() {
   $('laps-kind').onclick = (e) => {
     const k = e.target.dataset?.k; if (k == null) return;
     kind = k; try { localStorage.setItem('nfs3.lapsKind', kind); } catch {}
+    showKind(); options(); draw(); pollOpen();
+  };
+  $('laps-class').onclick = (e) => {
+    const c = e.target.dataset?.c; if (c == null) return;
+    cls = c; try { localStorage.setItem('nfs3.lapsClass', cls); } catch {}
     showKind(); options(); draw(); pollOpen();
   };
   $('laps-hide').onclick = (e) => {
