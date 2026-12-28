@@ -2190,7 +2190,7 @@ function setupLaps() {
     $('home-laps-list').replaceChildren(...items.slice(0, 10).map(({ k, r, rank }) => {
       const [t, d] = k.split(':');
       const li = el('li', { title: 'Open this board' },
-        el('span', { className: 't', textContent: `${trackName(Number(t))}${d === 'b' ? ' backward' : ''}` }),
+        el('span', { className: 't' }, trackName(Number(t)), ...(d === 'b' ? [' ', el('small', { textContent: 'backward' })] : [])),
         el('span', { className: 'tm', textContent: lapTime(r.ticks) }),
         el('span', { className: 'w' }, ...(stock(k) ? [lapTag([0, 'STOCK', 'on the Stock board'])] : []),   // (first: the text gives way)
           own.length ? ` #${rank} · ${carName(r.car)}` : ` ${r.n} · ${carName(r.car)}`));
@@ -2286,11 +2286,10 @@ function reloadForUpdate() {
 }
 function setupActivity() {
   let topWin = '7d', last = null;
-  const fmtIn = (ms) => { const m = Math.round(ms / 60e3); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
   function draw(d) {
     last = d;
     $('live-line').textContent = d.racing + d.lobby === 0 ? 'Nobody online right now: Quick Race opens a room and waits for others.'
-      : `${d.racing} racing · ${d.lobby} in the lobby · ${d.rooms} open room${d.rooms === 1 ? '' : 's'}`;
+      : `${d.racing} racing now · ${d.lobby} waiting in a room`;
     $('live-line').classList.toggle('on', d.racing + d.lobby > 0);
     $('live-names').replaceChildren(...d.names.map((p) => el('span', { className: 'ntag' + (p.racing ? ' racing' : ''), textContent: p.n, title: p.racing ? 'racing' : 'in the lobby' })));
     // the Play screen: the counters and this week's most active players
@@ -2310,9 +2309,11 @@ function setupActivity() {
       const times = [...(d.daily.starts || [d.daily.next])].map((t) => new Date(t)).sort((a, b) => (a.getHours() * 60 + a.getMinutes()) - (b.getHours() * 60 + b.getMinutes()))
         .map((t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
       $('daily').hidden = false;
-      $('daily').replaceChildren(el('b', { textContent: 'Daily race' }), ` every day at ${times.join(' and ')} your time · `,
-        el('span', { className: until <= 0 ? 'live' : '', textContent: until <= 0 ? 'on now' : `starts in ${fmtIn(until)}` }),
-        ...(until <= 10 * 60e3 && !net.id ? [' ', el('a', { id: 'daily-join', href: '#race', textContent: 'Join ›' })] : []));   // everyone in one room
+      const min = Math.max(0, Math.round(until / 60e3));                        // the countdown on LEDs, hours:minutes
+      $('daily').replaceChildren(el('b', { textContent: 'Daily race' }), el('span', { textContent: `${times.join(' and ')} your time` }),
+        el('span', { className: 'cd' }, ...(until <= 0 ? [el('span', { className: 'live', textContent: 'On now' })]
+          : [el('time', { textContent: `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` }), el('small', { textContent: 'hours to go' })]),
+        ...(until <= 10 * 60e3 && !net.id ? [' ', el('a', { id: 'daily-join', href: '#race', textContent: 'Join ›' })] : [])));   // everyone in one room
     } else $('daily').hidden = true;
     if (d.build && buildInfo?.built && d.build !== buildInfo.built) {
       if (newerBuild !== d.build) { newerBuild = d.build; log(`a newer build is on the server (${d.build}, this page has ${buildInfo.built})`); reloadForUpdate(); }
