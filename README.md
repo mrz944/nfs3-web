@@ -11,6 +11,10 @@ Open the page, download the game files automatically, and race your friends.
 ![Online](https://img.shields.io/badge/online-WebRTC%20%2B%20relay-2b7bff)
 ![Hosted game files](https://img.shields.io/badge/game%20files-auto%20download-ffb400)
 
+Also in your browser: **[nfs2se.xyz](https://nfs2se.xyz/)** (Need for Speed II: Special Edition) ·
+**[nfs4.xyz](https://nfs4.xyz/)** (Need for Speed: High Stakes) ·
+**[nfs5.xyz](https://nfs5.xyz/)** (Need for Speed: Porsche Unleashed)
+
 <img src="docs/screenshots/lobby.webp" alt="NFS3 Web online room: race setup, driving assists, players with their cars and gearbox tags, last race results and chat" width="900">
 
 </div>
