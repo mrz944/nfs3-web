@@ -80,6 +80,23 @@ await test('a launch is racing once a game says its race is loaded, not when the
   check(true, 'racing');
 });
 
+await test('Smooth online: on in a new room, only the owner changes it, and the launch carries it', async (mk) => {
+  const [a, b] = [await mk('Anna'), await mk('Bert')];
+  const w = await a.welcome({ t: 'create', room: { name: 'test', listed: false }, name: 'Anna' });
+  check(w.lobby.race.free === 1 && w.lobby.spec.some((x) => x.key === 'free'), 'on, and offered');
+  await b.welcome({ t: 'hello', room: a.room, name: 'Bert', mustExist: true });
+  b.send({ t: 'race', race: { free: 0 } }); a.send({ t: 'race', race: { free: 'no' } }); await sleep(200);
+  check(!b.got.some((m) => m.t === 'race' && m.race.free !== 1), 'not by a guest, and no other value');
+  a.send({ t: 'race', race: { free: 0 } }); await sleep(200);
+  check(b.got.some((m) => m.t === 'race' && m.race.free === 0), 'the room hears it is off');
+  a.since(); a.send({ t: 'me', ready: true }); b.send({ t: 'me', ready: true });
+  await phase(a, 'countdown'); a.send({ t: 'go' });
+  check((await phase(a, 'launch', 6000)).launch.race.free === 0, 'off in the launch');
+  const q = await mk('Quin');
+  const w2 = await q.welcome({ t: 'quick', name: 'Quin', mods: false, race: { track: 3 } });   // settings saved before there was one
+  check(w2.lobby.race.free === 1 && w2.lobby.race.track === 3, 'on in a Quick Race room from older settings');
+});
+
 await test("a guest's race doesn't make the launch racing: its host leaving still calls it off", async (mk) => {
   const [a, b, c] = [await mk('Anna'), await mk('Bert'), await mk('Carl')];
   const l = await launched([a, b, c]);
