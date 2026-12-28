@@ -3,6 +3,7 @@
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
     { "date": "2026-12-28", "items": [
+      ["new", "Smooth online. A bad connection no longer freezes your race: your game keeps going and the other cars catch up smoothly. It's on by default, and the room's owner can turn it off in the race settings."],
       ["improved", "The page has a new look: a new logo, a night police chase on the front, bolder buttons, and LED-style counters and lap times."],
       ["fixed", "On phones, the replay link in Lap Records is no longer cut off."]
     ] },
