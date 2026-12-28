@@ -55,6 +55,8 @@ HOOK_ENTRY = {
     "nfs3": {
         0x4A90A0: "game_auto_gearbox",   # the automatic gearbox (runtime/game.c)
         0x4C67A0: "net_take_controls",   # a step's controls: online, this player's newest (runtime/net.c)
+        0x4C60C0: "net_own_controls",    # the input timer's sample, online: the race's own clock (runtime/net.c, free running)
+        0x4C61E0: "net_got_controls",    # controls in from the network (free running keeps them out of the ring)
     },
 }
 
