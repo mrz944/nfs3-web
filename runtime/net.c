@@ -401,12 +401,14 @@ void net_frame(void) {
     }
     /* RT_SYNC_SMOOTH=ms: a position error is taken out a little every frame (this time constant)
      * instead of in halves as the states come in; free running's own default */
-    static float smooth = -1; static float err[8][3]; static double err_t;
-    if (smooth < 0) { const char *e = getenv("RT_SYNC_SMOOTH"); smooth = e ? (float)atof(e) / 1000.0f : free_run_on() ? 0.1f : 0; }
+    static float smooth_env = -2; static float err[8][3]; static double err_t;
+    if (smooth_env < -1) { const char *e = getenv("RT_SYNC_SMOOTH"); smooth_env = e ? (float)atof(e) / 1000.0f : -1; }
+    float smooth = smooth_env >= 0 ? smooth_env : free_run_on() ? 0.1f : 0;
     if (smooth > 0) {
         float a = now - err_t < 0.5 ? 1.0f - expf(-(float)(now - err_t) / smooth) : 1.0f; err_t = now;
         for (int k = 0; k < 8; k++) {
             uint32_t c = k == me ? 0 : car_ptr(k);
+            if (!c) err[k][0] = err[k][1] = err[k][2] = 0;           /* no race, or not in it: nothing left over for the next */
             if (!c || (err[k][0] == 0 && err[k][1] == 0 && err[k][2] == 0)) continue;
             float p[3]; memcpy(p, G + c + CAR_STATE, 12);
             for (int j = 0; j < 3; j++) { p[j] += err[k][j] * a; err[k][j] *= 1.0f - a; }
@@ -495,7 +497,8 @@ int net_take_controls(CPU *c) {
 }
 
 /* ------------------------------------------------------------ free running
- * RT_FREE_RUN=1 (a trial, off by default). NFS5's and Hot Pursuit 2's way: no game ever waits
+ * RT_FREE_RUN=1, or the room's setting for the race ("free=1" in the autopilot's race line,
+ * net_free_run); the page has it on. NFS5's and Hot Pursuit 2's way: no game ever waits
  * for another. The race loop simulates up to step [0x560104], which grows only when every
  * player's controls for the step are in the rings; here this game files them all itself, at its
  * own input timer's beat (32 a second): its player's newest, and the others' as last heard. Where
@@ -519,9 +522,20 @@ static int free_run_on(void) {
     return free_run;
 }
 static uint32_t fr_count; static double fr_t0; static unsigned fr_ticks, fr_more, fr_less, fr_held;
+static double fr_plain_t[8];              /* a player's controls came in the game's own packets */
+/* the next race runs free, or not (runtime/autopilot.c, as it takes on a new race; the game's thread) */
+void net_free_run(int on) {
+    if (free_run_on() == !!on) return;
+    pthread_mutex_lock(&sync_mu);
+    free_run = !!on;
+    fr_count = 0; fr_running = 0; fr_off_ok = 0;                /* a new race, whatever the rings hold */
+    memset(said, 0, sizeof said); memset(fr_plain_t, 0, sizeof fr_plain_t);
+    for (int k = 0; k < 8; k++) remote[k].tailed = 0;
+    pthread_mutex_unlock(&sync_mu);
+    rt_log("net: free running %s for the next race", on ? "on" : "off");
+}
 /* does everyone in this race run free (their states carry a tail)? If not, the game's own packets
  * go at their full rate, since the others wait for them, and theirs say what they steer */
-static double fr_plain_t[8];              /* a player's controls came in the game's own packets */
 static int all_free(uint32_t players, uint32_t me, double now) {
     for (uint32_t p = 0; p < players; p++) if (p != me && now - said[p].t > 2.0 && now - fr_plain_t[p] < 2.0) return 0;
     return 1;
@@ -541,7 +555,8 @@ static void file_sample(uint32_t players, uint32_t me, double now) {
     WR32(0x560104u, fr_count - 1u);
 }
 /* RT_DRIVE=file[:side[:speed]] (testing): drives this player's car along a line of "x z speed"
- * points, `side` metres to its right, at `speed` times its speed: two cars that race like cars */
+ * points, `side` metres to its right, at `speed` times its speed: two cars that race like cars.
+ * A line that ends where it began is a lap: round and round */
 static void test_drive(uint32_t me, uint32_t at) {
     static int n = -1; static float r[4096][3], side, scale = 0.8f;
     if (n < 0) {
@@ -556,12 +571,14 @@ static void test_drive(uint32_t me, uint32_t at) {
     float p[3], v, w[3]; memcpy(p, G + car + CAR_STATE, 12); memcpy(&v, G + car + 0xb8, 4); memcpy(w, G + car + 0xd8, 12);
     int k = 0; float d = 1e30f;
     for (int i = 0; i < n; i++) { float e = (p[0] - r[i][0]) * (p[0] - r[i][0]) + (p[2] - r[i][1]) * (p[2] - r[i][1]); if (e < d) { d = e; k = i; } }
-    int t = k + 3 + (int)(fabsf(v) / 8); if (t > n - 2) t = n - 2;
-    float dx = r[t + 1][0] - r[t][0], dz = r[t + 1][1] - r[t][1], l = sqrtf(dx * dx + dz * dz) + 1e-6f;
+    int lap = hypotf(r[0][0] - r[n - 1][0], r[0][1] - r[n - 1][1]) < 15;
+    int t = k + 3 + (int)(fabsf(v) / 8); if (lap) t %= n; else if (t > n - 2) t = n - 2;
+    int u = (t + 1) % n;
+    float dx = r[u][0] - r[t][0], dz = r[u][1] - r[t][1], l = sqrtf(dx * dx + dz * dz) + 1e-6f;
     float want = atan2f(r[t][0] + dz / l * side - p[0], r[t][1] - dx / l * side - p[2]), e = want - atan2f(w[0], w[2]);
     e = atan2f(sinf(e), cosf(e));
     float st = e * 200.0f, go = fmaxf(r[t][2] * scale, 14.0f); if (fabsf(e) > 0.35f) go = 14.0f;
-    if (k >= n - 6) go = 0;
+    if (!lap && k >= n - 6) go = 0;
     WR8(at, (uint8_t)(int8_t)(st > 127 ? 127 : st < -127 ? -127 : st));
     WR8(at + 1, v < go ? 255 : 0); WR8(at + 2, v > go + 4 ? 160 : 0);
 }
@@ -858,7 +875,8 @@ static int pace_take(const uint8_t src[6], const uint8_t *p, int len) {
         pthread_mutex_unlock(&pq_mu);
         return 0;
     }
-    if (!pace_on || free_run_on() || !sync_enabled() || len > MAXPKT + 4 || !is_dat(p + 4, len - 4) || p[9] == 0 || !memcmp(src, self_node, 6)) return 0;
+    /* (free running needs no beat; a connection from a race before that had one keeps its numbers until it ends) */
+    if (!pace_on || (free_run_on() && !(tr_on && !memcmp(src, tr_src, 6))) || !sync_enabled() || len > MAXPKT + 4 || !is_dat(p + 4, len - 4) || p[9] == 0 || !memcmp(src, self_node, 6)) return 0;
     /* only the host's stream, from its first bundle on (so never on the host itself, and never
      * another player's own numbered messages), and between races the host whose numbers the
      * game has from us (translating). Two players: the other's controls (starts_stream). */

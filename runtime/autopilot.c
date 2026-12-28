@@ -147,7 +147,8 @@ static void report(int s) {
 
 /* ---------------------------------------------------------------- the race's settings
  * "type=0,track=4,laps=4,back=0,mirror=0,night=1,weather=0,cls=3,opp=0,skill=0,aicar=1,traffic=1,
- * abrake=0,acoll=0,atrac=0,aline=0,anav=0" (the host's), "car=diab,trans=1,color=2" (everyone's).
+ * abrake=0,acoll=0,atrac=0,aline=0,anav=0" (the host's), "car=diab,trans=1,color=2,free=1" (everyone's;
+ * free: the race doesn't wait for the network, runtime/net.c).
  * The race's are the game's lists (the table at 0x5563e8: name, items, variable), each value the
  * position in its list: classLimiter 0x6fd504 (A, B, C, unlimited), oppnumber 0x6fd4d0 (none,
  * one, full grid), ai 0x6fd4f0 (normal, aggressive), opcars 0x6fd4d4 (none, class A, B, C, then
@@ -165,6 +166,8 @@ static void spec_game(void) {
         while (i < (int)sizeof game_name - 1 && g[i] && g[i] != ',') { game_name[i] = (char)((g[i] >= '0' && g[i] <= '9') || (g[i] >= 'a' && g[i] <= 'z') || (g[i] >= 'A' && g[i] <= 'Z') ? g[i] : '_'); i++; }
         game_name[i] = 0;
     }
+    const char *f = strstr(race_spec, "free=");
+    if (f && (f == race_spec || f[-1] == ',')) { extern void net_free_run(int on); net_free_run(atoi(f + 5)); }
 }
 static void apply_race(void) {
     static const struct { const char *key; uint32_t addr; } F[] = {

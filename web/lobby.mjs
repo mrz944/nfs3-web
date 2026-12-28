@@ -36,6 +36,8 @@ export const SPEC = [
   { key: 'oppSkill', label: 'AI skill', opts: [['normal', 'Normal'], ['aggressive', 'Aggressive']] },
   { key: 'oppCar', label: 'AI cars', opts: [['A', 'Class A'], ['B', 'Class B'], ['C', 'Class C']] },
   { key: 'traffic', label: 'Traffic', opts: [['off', 'Off'], ['on', 'On']] },
+  // no game waits for another's packets (runtime/net.c, free running); off: the game's own way, all in step
+  { key: 'free', label: 'Smooth online', opts: [[1, 'On'], [0, 'Off']], hint: 'On: a bad connection never stops your game, the other cars catch up smoothly. Off: the way it was before, every game waits for the others.' },
   { key: 'aBrake', label: 'Braking assist', opts: ONOFF, assist: true },
   { key: 'aCollision', label: 'Collision recovery', opts: ONOFF, assist: true },
   { key: 'aTraction', label: 'Traction assist', opts: ONOFF, assist: true },

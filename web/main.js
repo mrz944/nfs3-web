@@ -1437,7 +1437,7 @@ async function start() {
     },
     // the screen in pixels, landscape: the game offers the resolutions that fit (glide.c)
     arguments: ['/opfs/nfs3', `RT_SCREEN=${settings.screen === 'auto' ? screenPixels() : settings.screen}`, ...(settings.unlock ? [] : ['RT_LOCKED=1']), ...(settings.instant ? ['RT_INSTANT_STEER=1'] : []), ...(settings.gears ? ['RT_SMART_GEARS=1'] : []), ...(settings.tuning ? ['RT_TUNING=1'] : []),
-      ...(new URLSearchParams(location.search).has('freerun') ? ['RT_FREE_RUN=1'] : [])],
+      'RT_FREE_RUN=1'],                                              // online races don't wait for the network, unless the room says so (free=0)
     // controllers before the game looks for them (it does once, right at start)
     preRun: [(m) => { try { writePads(m); } catch {} }],
     print: (t) => console.log(t),
@@ -1881,7 +1881,8 @@ function setupOnline() {
       `cls=${pos(r.cls, ['A', 'B', 'C', 'any'])}`, `opp=${opp}`, `skill=${pos(r.oppSkill, ['normal', 'aggressive'])}`,
       `aicar=${opp ? pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1 : 0}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
       `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
-    const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`];
+    const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`,
+      `free=${r.free === 0 ? 0 : 1}`];                               // everyone's: whether the race waits for the network
     parkOnStart = false;                                            // a new race while the game loads: it's for this one
     autoPlan = {
       role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id, run: ++autoRuns,
