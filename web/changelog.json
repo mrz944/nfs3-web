@@ -7,6 +7,7 @@
       ["improved", "Online races with Smooth online on: when a player drops out, their car turns see-through and you drive straight through it instead of crashing into it. It turns solid again if they come back."],
       ["improved", "The page has a new look: a new logo, a night police chase on the front, bolder buttons, and LED-style counters and lap times."],
       ["fixed", "Online races with three or more players: the car of someone who dropped out could drive on with the gas held. Now it lets go of the controls and rolls to a stop."],
+      ["fixed", "Online races: when someone left while the race was paused, everyone else's game could freeze for about 20 seconds after the pause. Now the race goes on right away."],
       ["fixed", "On phones, the replay link in Lap Records is no longer cut off."]
     ] },
     { "date": "2026-12-27", "items": [
