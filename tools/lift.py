@@ -59,6 +59,7 @@ HOOK_ENTRY = {
         0x4C61E0: "net_got_controls",    # controls in from the network (free running keeps them out of the ring)
         0x430C80: "net_contact",         # two cars close by: do they touch? Not a ghost (a player who isn't heard any more)
         0x4BB4C0: "net_draw_car",        # a car is drawn: a ghost see-through
+        0x4E7630: "net_wait_players",    # what the game does while it waits: back from a pause, not for a player who is gone
     },
 }
 

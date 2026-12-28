@@ -197,12 +197,14 @@ static uint8_t race_host[6]; static int race_host_known;   /* client: whose bund
 static pthread_mutex_t sync_mu = PTHREAD_MUTEX_INITIALIZER;
 /* each peer's one-way delay to us in seconds (half its round trip, from the page); natively the
  * simulated RT_NET_DELAY; -1 when not known */
-static struct { uint8_t node[6]; float s; int32_t dmin[2]; double win_t; } peer_lat[16];
+static struct { uint8_t node[6]; float s; int32_t dmin[2]; double win_t; double heard, left; /* its last packet, of any kind; when the page said it left the room (0: it's here) */ } peer_lat[16];
 static int peer_lat_n;
 static int peer_lat_slot(const uint8_t node[6]) {
     int i = 0;
     while (i < peer_lat_n && memcmp(peer_lat[i].node, node, 6)) i++;
-    if (i == peer_lat_n) { if (peer_lat_n == 16) i = 0; else peer_lat_n++; memcpy(peer_lat[i].node, node, 6); peer_lat[i].s = -1.0f; peer_lat[i].dmin[0] = peer_lat[i].dmin[1] = INT32_MAX; peer_lat[i].win_t = 0; }
+    if (i == peer_lat_n) {
+        if (peer_lat_n < 16) peer_lat_n++; else for (int j = i = 0; j < 16; j++) if (peer_lat[j].heard < peer_lat[i].heard) i = j;
+        peer_lat[i].heard = peer_lat[i].left = 0; memcpy(peer_lat[i].node, node, 6); peer_lat[i].s = -1.0f; peer_lat[i].dmin[0] = peer_lat[i].dmin[1] = INT32_MAX; peer_lat[i].win_t = 0; }
     return i;
 }
 static float lat_of(const uint8_t node[6]) {
@@ -226,6 +228,7 @@ static void set_peer_rtt(const uint8_t node[6], double rtt) {
     pthread_mutex_lock(&sync_mu);
     int i = peer_lat_slot(node);
     peer_lat[i].s = rtt > 0 && rtt < 2.0 ? (float)(rtt * 0.5) : -1.0f;
+    peer_lat[i].left = rtt < 0 ? tnow() : 0;
     pthread_mutex_unlock(&sync_mu);
 }
 
@@ -594,6 +597,38 @@ int net_draw_car(CPU *c) {
     PUSH32(RET_SENTINEL); call_indirect(c, 0x4bb4c0u);
     glide_ghost(0); in = 0;
     memcpy(c->r, save, sizeof save);
+    return 1;
+}
+/* Back from a pause the host asks every player and waits for each one's answer, 20 s at most, then
+ * drops who is silent and goes on (0x4a6a10, from the pause menu's 0x4c5720): everyone's game
+ * stands still for one who closed the page meanwhile (a real race, 2026-12-28: 21.9 s). Here it
+ * drops a player at once whose page left the room, and in a free running race one that hasn't sent
+ * anything for GONE_S (a pause keeps 4 packets a second going; a slow computer opening the pause
+ * menu was silent for 2.4 s). Nothing else: loading a race, players are silent and here.
+ * 0x4e7630 is what the wait calls round and round; esi: the player it waits for. */
+#define GONE_S 6.0
+static int player_gone(uint32_t k, double now) {
+    uint32_t conn = RD32(0x7a21f0u + 4u * k); int gone = 0;
+    if (conn < 0x400000u || conn + 0x6cu > GUEST_SIZE) return 0;
+    pthread_mutex_lock(&sync_mu);
+    for (int i = 0; i < peer_lat_n && !gone; i++) for (int o = 0; o <= 0x6c - 6; o++) if (!memcmp(G + conn + o, peer_lat[i].node, 6)) {     /* its address is in its connection */
+        gone = peer_lat[i].left ? 1 : free_run_on() && peer_lat[i].heard > 0 && now - peer_lat[i].heard > GONE_S ? 2 : 0;
+        break;
+    }
+    pthread_mutex_unlock(&sync_mu);
+    return gone;
+}
+int net_wait_players(CPU *c) {
+    if (RD32(c->r[ESP]) != 0x4a6aceu || !sync_enabled()) return 0;
+    uint32_t bp = c->r[EBP], k = c->r[ESI], from = RD32(bp + 20);
+    if (from < 0x4c5883u || from >= 0x4c59b0u || k < 1 || k > 7) return 0;
+    int gone = player_gone(k, tnow());
+    if (!gone) return 0;
+    rt_log("net: player %u %s: the race goes on without it", k, gone == 1 ? "left the room in the pause" : "isn't heard any more");
+    uint32_t save[8]; memcpy(save, c->r, sizeof save);
+    c->r[EAX] = k; PUSH32(RET_SENTINEL); call_indirect(c, 0x49ecf0u);      /* the game's own way to drop a player, as after the 20 s */
+    memcpy(c->r, save, sizeof save);
+    WR16(0x7a22bau + 2u * k, (uint16_t)RD32(bp - 4));                       /* and its answer, so the wait is over (it clears it) */
     return 1;
 }
 /* RT_DRIVE=file[:side[:speed]] (testing): drives this player's car along a line of "x z speed"
@@ -1059,6 +1094,12 @@ static void queue_pkt(const uint8_t src[6], const uint8_t *p, int len, const cha
 }
 static void deliver_now(const uint8_t src[6], const uint8_t *p, int len) {
     uint16_t dport = (uint16_t)(p[0] << 8 | p[1]);
+    if (memcmp(src, self_node, 6)) {
+        pthread_mutex_lock(&sync_mu);
+        double now = tnow(); int i = peer_lat_slot(src);
+        peer_lat[i].heard = now; if (peer_lat[i].left && now - peer_lat[i].left > 1.0) peer_lat[i].left = 0;      /* (under way as it left) */
+        pthread_mutex_unlock(&sync_mu);
+    }
     if (dport == SYNC_PORT) { sync_state_in(src, p + 4, len - 4); return; }
     uint8_t buf[MAXPKT + 4];
     if (len > (int)sizeof buf) { queue_pkt(src, p, len, "in "); return; }
@@ -1156,7 +1197,7 @@ static void transport_send(const uint8_t dst[6], const uint8_t *pkt, int len) {
 EMSCRIPTEN_KEEPALIVE void rt_net_packet(const uint8_t *buf, int len) {   /* [src 6][packet] */
     if (len > 6) net_deliver(buf, buf + 6, len - 6);
 }
-/* the page: its round trip to a peer (direct link, or through the relay), every 2 s */
+/* the page: its round trip to a peer (direct link, or through the relay), every 2 s; -1: it left the room */
 EMSCRIPTEN_KEEPALIVE void rt_net_peer_rtt(const char *n, int ms) {
     if (!n || strlen(n) != 12) return;
     uint8_t node[6];
