@@ -96,6 +96,12 @@
 #define CONFIG_BASE 0x6fbb40u
 #define SPLIT_SCREEN 0x6fd3b0u           /* 1 with two players on one screen */
 static int instant = -1;
+/* What a room doesn't allow in its races (the race line's "inst=0", "at=0", "tune=0", runtime/autopilot.c):
+ * each player's own game leaves it out there. Races alone keep the player's settings. */
+enum { NO_INSTANT = 1, NO_GEARS = 2, NO_TUNING = 4 };
+static int ruled_out;
+void game_rules(int off) { if (off != ruled_out) rt_log("game: the room's rules leave out:%s%s%s%s", off & NO_INSTANT ? " instant steering" : "", off & NO_GEARS ? " AT+" : "", off & NO_TUNING ? " tuning" : "", off ? "" : " nothing"); ruled_out = off; }
+static int left_out(int what) { extern int net_local_car(void); return (ruled_out & what) && net_local_car() != -1; }
 static int32_t steer_orig[8]; static uint8_t steer_held[8];
 #define GEAR_MARK(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x3fu)   /* a byte (see the top) */
 #define GEAR_ON 0x47u                            /* 'G' */
@@ -127,6 +133,7 @@ static void instant_steering(void) {
         int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
         if (!local) continue;
         int32_t v = (int32_t)RD32(STEER_RAMP(k));
+        if (left_out(NO_INSTANT)) { if (steer_held[k] && v == 0) WR32(STEER_RAMP(k), (uint32_t)steer_orig[k]); steer_held[k] = 0; continue; }
         if (v != 0) { steer_orig[k] = v; steer_held[k] = 1; WR32(STEER_RAMP(k), 0); }
     }
 }
@@ -187,28 +194,50 @@ static void speedrun_tune(float out[7]) {
         out[i] = def + (pct[i] >= 0 ? hi - def : def - lo) * pct[i] / 100.0f;
     }
 }
+static void tune_put(int k, const float want[7]) {
+    uint8_t *blk = G + TUNE_BLOCK(k);
+    if (!memcmp(blk, want, sizeof tune_set)) return;
+    if (!tune_held[k] || memcmp(blk, tune_set, sizeof tune_set)) { memcpy(tune_orig[k], blk, sizeof tune_set); tune_held[k] = 1; }   /* the race's own */
+    memcpy(blk, want, sizeof tune_set);
+}
+static int tuned_online(void) {                 /* may this player's car be tuned in this online race? */
+    extern int net_free_race(void);
+    return RD32(SPLIT_SCREEN) > 1 && net_free_race() && !(ruled_out & NO_TUNING);
+}
+/* The car physics asks here instead of reading 0x6fd3b0 where it leaves the tuning out online
+ * (TUNE_READS in tools/lift.py): 1, as if alone, for this player's own car when it may be tuned.
+ * The first to ask is the car's set-up before the race, which works the values into the car's
+ * engine, gears and suspension: they have to be there by then, and the player's number (0x6fd4f4)
+ * is, the network's roles not yet. */
+uint32_t game_tune_mode(uint32_t car) {
+    uint32_t mode = RD32(SPLIT_SCREEN), k = RD32(0x6fd4f4u), rs = RD32(0x7cda58u);
+    if (mode <= 1 || tuning <= 0 || k > 7 || RD32(car + 0x1f0u) != k || rs == 2 || rs == 4 || !tuned_online()) return mode;
+    uint32_t type = RD32(0x6fd3b8u);
+    if (type == 1 || type == 2) return mode;
+    float want[7]; speedrun_tune(want);
+    tune_put((int)k, want); memcpy(tune_set, want, sizeof want);
+    return 1;
+}
 static void speedrun_tuning(void) {
     if (tuning < 0) { tuning = getenv("RT_TUNING") && atoi(getenv("RT_TUNING")); if (tuning) rt_log("game: speedrun tuning"); }
     if (!tuning) return;
     extern int net_local_car(void);
     int me = net_local_car();
-    if (me == -2) return;
+    if (me == -2 || (me == -1 && RD32(SPLIT_SCREEN) > 1)) return;      /* online, not known yet */
     uint32_t rs = RD32(REPLAY_STATE);
     if (rs == 2 || rs == 4) return;                          /* a replay: as it was driven */
-    /* where the game allows tuning (0x473812): not with more than two players on a screen, not in
-     * modes 1 and 2 (0x6fd3b8) */
+    /* where the game allows tuning (0x473812): not online, not in modes 1 and 2 (0x6fd3b8). Online the
+     * room's rules decide, and only where each game drives its own car (free running, runtime/net.c):
+     * in step, the others' games would drive this car untuned */
     uint32_t mode = RD32(0x6fd3b8u);
-    int allowed = RD32(SPLIT_SCREEN) <= 1 && mode != 1 && mode != 2;
+    int allowed = (me >= 0 ? tuned_online() : RD32(SPLIT_SCREEN) <= 1) && mode != 1 && mode != 2;
     float want[7]; speedrun_tune(want);
     for (int k = 0; k < 8; k++) {
         int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
         uint8_t *blk = G + TUNE_BLOCK(k);
         int ours = tune_held[k] && !memcmp(blk, tune_set, sizeof want);
-        if (local && allowed) {
-            if (!memcmp(blk, want, sizeof want)) continue;
-            if (!ours) { memcpy(tune_orig[k], blk, sizeof want); tune_held[k] = 1; }   /* the race's own */
-            memcpy(blk, want, sizeof want);
-        } else if (ours) { memcpy(blk, tune_orig[k], sizeof want); tune_held[k] = 0; }
+        if (local && allowed) tune_put(k, want);
+        else if (ours) { memcpy(blk, tune_orig[k], sizeof want); tune_held[k] = 0; }
     }
     memcpy(tune_set, want, sizeof want);
 }
@@ -313,7 +342,7 @@ static void smart_gears(void) {
     for (int k = 0; k < 8; k++) {
         int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
         uint8_t w = RD8(GEAR_MARK(k));
-        if (smart && local) { if (w != GEAR_ON) { gear_orig[k] = w; WR8(GEAR_MARK(k), GEAR_ON); } }
+        if (smart && local && !left_out(NO_GEARS)) { if (w != GEAR_ON) { gear_orig[k] = w; WR8(GEAR_MARK(k), GEAR_ON); } }
         else if (w == GEAR_ON) WR8(GEAR_MARK(k), gear_orig[k]);
     }
 }
@@ -337,7 +366,7 @@ static uint32_t race_cheats;              /* the cheats on at any time in this r
 static void lap_report(uint32_t car, int lap, uint32_t ticks) {
     uint32_t code = RD32(car + 0x1e4);
     int track = (int)RD32(RACE_TRACK), laps = (int)RD32(RACE_LAPS);
-    int flags = (RD32(RACE_BACKWARD) ? 1 : 0) | (RD32(RACE_MIRRORED) ? 2 : 0) | (RD32(RACE_NIGHT) ? 4 : 0) | (RD32(RACE_WEATHER) ? 8 : 0) | (instant > 0 ? 16 : 0);
+    int flags = (RD32(RACE_BACKWARD) ? 1 : 0) | (RD32(RACE_MIRRORED) ? 2 : 0) | (RD32(RACE_NIGHT) ? 4 : 0) | (RD32(RACE_WEATHER) ? 8 : 0) | (instant > 0 && !left_out(NO_INSTANT) ? 16 : 0);
     char cc[5] = {0}; memcpy(cc, &code, 4);
     for (int i = 0; i < 4; i++) if (cc[i] < 32 || cc[i] > 126) cc[i] = '?';
     if (race_cheats & CHEATS_UNFAIR) flags |= LAP_CHEAT;

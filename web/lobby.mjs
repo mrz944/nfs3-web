@@ -21,7 +21,7 @@
 // location.mnu, opponent.mnu, level.mnu; their lists in nfs3.exe's table at 0x5563e8, see
 // runtime/autopilot.c, which puts them into the host's game). [value, label] pairs; the first is
 // the default.
-const ONOFF = [[0, 'Off'], [1, 'On']];
+const ONOFF = [[0, 'Off'], [1, 'On']], ALLOW = [[1, 'Allowed'], [0, 'Not allowed']];
 export const TRACKS = ['Hometown', 'Redrock Ridge', 'Atlantica', 'Rocky Pass', 'Country Woods', 'Lost Canyons', 'Aquatica', 'The Summit', 'Empire City'];
 export const SPEC = [
   { key: 'type', label: 'Race', opts: [['single', 'Single Race'], ['pursuit', 'Hot Pursuit']] },   // Hot Pursuit: AI cops, no AI racers
@@ -36,8 +36,17 @@ export const SPEC = [
   { key: 'oppSkill', label: 'AI skill', opts: [['normal', 'Normal'], ['aggressive', 'Aggressive']] },
   { key: 'oppCar', label: 'AI cars', opts: [['A', 'Class A'], ['B', 'Class B'], ['C', 'Class C']] },
   { key: 'traffic', label: 'Traffic', opts: [['off', 'Off'], ['on', 'On']] },
+  // the room's rules (group: a box of their own on the page).
   // no game waits for another's packets (runtime/net.c, free running); off: the game's own way, all in step
-  { key: 'free', label: 'Smooth online', opts: [[1, 'On'], [0, 'Off']], hint: 'On: a bad connection never stops your game, the other cars catch up smoothly. Off: the way it was before, every game waits for the others.' },
+  { key: 'free', group: 'rules', label: 'Smooth online', opts: [[1, 'On'], [0, 'Off']], hint: 'On: a bad connection never stops your game, the other cars catch up smoothly. Off: the way it was before, every game waits for the others.' },
+  // the game's own online races stop at 8 cars in all; here the police and traffic come on top, up to 16
+  // (runtime/autopilot.c, auto_grid, which also keeps them to what fits)
+  { key: 'cops', group: 'rules', label: 'Police cars', opts: [[6, '6 (most)'], [5, '5'], [4, '4'], [3, '3'], [2, '2'], [1, '1'], [0, 'None']], hint: 'Hot Pursuit: how many police cars chase you, however many players race.' },
+  { key: 'cars', group: 'rules', label: 'Traffic cars', opts: [[7, 'Most'], [4, '4'], [3, '3'], [2, '2'], [1, '1']], hint: 'With Traffic on: how many cars are on the road. Most: 7, in Hot Pursuit 4. A race has 16 cars at most, so 8 players with 6 police leave room for 2.' },
+  { key: 'ghosts', group: 'rules', label: 'Ghost players', opts: ONOFF, hint: 'On: players see through each other\'s cars and drive through them. Police, traffic and AI racers stay solid.' },
+  { key: 'gears', group: 'rules', label: 'AT+ gearbox', opts: ALLOW, hint: 'The smarter automatic from Options. Not allowed: everyone\'s automatic is the game\'s own.' },
+  { key: 'tuning', group: 'rules', label: 'Speedrun tuning', opts: ALLOW, hint: 'The tuned car from Options, for players who have it on (needs Smooth online). Not allowed: every car drives as the game made it.' },
+  { key: 'instant', group: 'rules', label: 'Instant steering', opts: ALLOW, hint: 'From Options. Not allowed: everyone steers the game\'s own way.' },
   { key: 'aBrake', label: 'Braking assist', opts: ONOFF, assist: true },
   { key: 'aCollision', label: 'Collision recovery', opts: ONOFF, assist: true },
   { key: 'aTraction', label: 'Traction assist', opts: ONOFF, assist: true },

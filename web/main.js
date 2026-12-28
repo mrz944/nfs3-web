@@ -1900,7 +1900,9 @@ function setupOnline() {
       `aicar=${opp ? pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1 : 0}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
       `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
     const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`,
-      `free=${r.free === 0 ? 0 : 1}`];                               // everyone's: whether the race waits for the network
+      // everyone's: whether the race waits for the network, the police and traffic, and the room's rules
+      `free=${r.free === 0 ? 0 : 1}`, ...(Number.isInteger(r.cops) ? [`cops=${r.cops}`, `cars=${r.traffic === 'on' ? r.cars | 0 : 0}`] : []), `ghosts=${r.ghosts ? 1 : 0}`,
+      `at=${r.gears === 0 ? 0 : 1}`, `tune=${r.tuning === 0 ? 0 : 1}`, `inst=${r.instant === 0 ? 0 : 1}`];
     parkOnStart = false;                                            // a new race while the game loads: it's for this one
     autoPlan = {
       role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id, run: ++autoRuns,

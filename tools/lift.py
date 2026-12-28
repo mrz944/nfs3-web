@@ -54,6 +54,7 @@ FENCE_BEFORE = {
 HOOK_ENTRY = {
     "nfs3": {
         0x4A90A0: "game_auto_gearbox",   # the automatic gearbox (runtime/game.c)
+        0x473B70: "auto_grid",           # the race's car slots are filled: more police and traffic online (runtime/autopilot.c)
         0x4C67A0: "net_take_controls",   # a step's controls: online, this player's newest (runtime/net.c)
         0x4C60C0: "net_own_controls",    # the input timer's sample, online: the race's own clock (runtime/net.c, free running)
         0x4C61E0: "net_got_controls",    # controls in from the network (free running keeps them out of the ring)
@@ -61,6 +62,14 @@ HOOK_ENTRY = {
         0x4BB4C0: "net_draw_car",        # a car is drawn: a ghost see-through
         0x4E7630: "net_wait_players",    # what the game does while it waits: back from a pause, not for a player who is gone
     },
+}
+
+# Where the car physics asks how many play (0x6fd3b0, above 1 online) only to leave the car's tuning
+# out: the instruction -> where its function keeps the car (ebp - this). There the lifted code asks
+# game_tune_mode(car) instead (runtime/game.c: tuned cars online, where the room allows them).
+TUNE_READS = {
+    "nfs3": {0x4A792D: 0x1C, 0x4A7A69: 0x1C, 0x4A7BAE: 0x1C, 0x4A7CC4: 0x1C, 0x4A7DFD: 0x1C, 0x4A7E8A: 0x1C, 0x4A80BB: 0x1C,
+             0x4A820A: 0x1C, 0x4A82FC: 0x1C, 0x4A9D41: 0x1C, 0x4AAFB8: 0x38, 0x4AC1C0: 0x28, 0x4AC7F3: 0x50, 0x4AE6DD: 0xC},
 }
 
 
@@ -73,6 +82,7 @@ class Emitter:
         self.prog = prog
         self.fences = FENCE_BEFORE.get(modname, {})
         self.hooks = HOOK_ENTRY.get(modname, {})
+        self.tune_reads = TUNE_READS.get(modname, {})
         self.img = prog.img
         self.unsupported = collections.Counter()
         self.func_set = set(prog.funcs)
@@ -621,6 +631,10 @@ class Emitter:
                 except Unsupported as e:
                     self.unsupported[ins.mnem] += 1
                     code = [f"x86_trap(c, 0x{ins.addr:X}u, \"unsupported: {ins.text}\"); return; /* {e} */"]
+                if ins.addr in self.tune_reads:
+                    was = "RD32((uint32_t)(0x6FD3B0u))"
+                    assert was in code[0], ins.text
+                    code[0] = code[0].replace(was, f"game_tune_mode(RD32(c->r[EBP] - 0x{self.tune_reads[ins.addr]:X}u))")
                 if ins.addr in self.fences:
                     out.append(f"    GUEST_FENCE();   /* {self.fences[ins.addr]} */")
                 out.append(f"    /* {ins.addr:08X} {ins.text} */")
@@ -680,6 +694,8 @@ def main(exe, outdir, seeds=(), modname="nfs3", base=None):
     funcs = sorted(prog.funcs.values(), key=lambda f: f.start)
     hdr = ["#pragma once", '#include "cpu.h"', '#include "lifted.h"'] + [f"void f_{f.start:08X}(CPU *c);" for f in funcs]
     hdr += [f"int {name}(CPU *c);" for name in sorted(set(em.hooks.values()))]
+    if em.tune_reads:
+        hdr.append("uint32_t game_tune_mode(uint32_t car);")
     with open(os.path.join(outdir, "funcs.h"), "w") as fp:
         fp.write("\n".join(hdr) + "\n")
     CHUNK = 150

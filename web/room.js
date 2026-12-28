@@ -114,6 +114,9 @@ export function setupRoom(d) {
   }
 
   // ---- drawing
+  let rulesOpen = true;               // the Online rules box, open until the player shuts it
+  // the game options a player has on, without the ones this room doesn't allow (the game leaves them out)
+  const allowedAids = (a) => { const r = L()?.race || {}; return Object.fromEntries(Object.entries(a || {}).map(([k, v]) => [k, v && r[k] !== 0 && !(k === 'tuning' && r.free === 0)])); };    // (tuning: smooth online only, runtime/game.c)
   let assistsOpen = false;            // the race's Driving assists box, as the player left it
   const swatch = (c) => el('i', { className: 'swatch', style: `background:${c}` });
   function drawRace() {
@@ -126,9 +129,10 @@ export function setupRoom(d) {
     // keep the open select (a redraw while choosing would close it)
     if (box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
     box.textContent = '';
-    const main = el('div', { className: 'ropts' }), assists = el('div', { className: 'ropts' });
+    const main = el('div', { className: 'ropts' }), rules = el('div', { className: 'ropts' }), assists = el('div', { className: 'ropts' });
     for (const s of l.spec) {
-      if (r.type === 'pursuit' && NOT_IN_PURSUIT.includes(s.key)) continue;
+      if (r.type === 'pursuit' ? NOT_IN_PURSUIT.includes(s.key) : s.key === 'cops') continue;
+      if (s.key === 'cars' && r.traffic !== 'on') continue;
       let opts = s.opts;
       if (s.car) opts = [...s.opts, ...allowed().map((c) => [c, carName(c)])];
       const sel = el('select', { disabled: !own, title: own ? s.hint || '' : 'The room\'s owner sets up the race' });
@@ -138,12 +142,14 @@ export function setupRoom(d) {
         net.setRace({ [s.key]: v });
         try { localStorage.setItem('nfs3.race', JSON.stringify({ ...r, [s.key]: v })); } catch {}   // Quick Race makes rooms with it
       };
-      (s.assist ? assists : main).append(el('label', {}, el('span', { textContent: s.label, title: s.hint || '' }), sel));
+      (s.assist ? assists : s.group === 'rules' ? rules : main).append(el('label', {}, el('span', { textContent: s.label, title: s.hint || '' }), sel));
     }
     // open or shut as the player left it: the box is drawn again at every change in the room
     const more = el('details', { className: 'assists', open: assistsOpen }, el('summary', { textContent: 'Driving assists' }), assists);
     more.ontoggle = () => { assistsOpen = more.open; };
-    box.append(main, more);
+    const ruleBox = el('details', { className: 'assists', open: rulesOpen }, el('summary', { textContent: 'Online rules' }), rules);
+    ruleBox.ontoggle = () => { rulesOpen = ruleBox.open; };
+    box.append(main, ruleBox, more);
     const owner = l.owner === net.id ? 'You set up the race.' : `${nameOf(l.owner)} sets up the race.`;
     $('race-note').textContent = `${owner} The race starts by itself when the countdown ends, with these settings and each player's own car.`;
   }
@@ -178,7 +184,7 @@ export function setupRoom(d) {
     // the game options this player races with (Options on the page), tagged as on the lap boards
     const car = el('span', { className: 'car' }, ...(col ? [swatch(col)] : []),
       el('span', { className: 'cn', textContent: m.car ? carName(m.car) : '…' }),
-      ...(m.car ? d.optionTags(m.aids || {}, m.trans === 'manual') : []));
+      ...(m.car ? d.optionTags(allowedAids(m.aids), m.trans === 'manual') : []));
     let link = '';
     if (me) link = net.relayRtt != null ? `server ${Math.round(net.relayRtt)} ms` : '';
     const ping = el('span', { className: 'ping' });

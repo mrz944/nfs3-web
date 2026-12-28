@@ -147,8 +147,10 @@ static void report(int s) {
 
 /* ---------------------------------------------------------------- the race's settings
  * "type=0,track=4,laps=4,back=0,mirror=0,night=1,weather=0,cls=3,opp=0,skill=0,aicar=1,traffic=1,
- * abrake=0,acoll=0,atrac=0,aline=0,anav=0" (the host's), "car=diab,trans=1,color=2,free=1" (everyone's;
- * free: the race doesn't wait for the network, runtime/net.c).
+ * abrake=0,acoll=0,atrac=0,aline=0,anav=0" (the host's), "car=diab,trans=1,color=2,free=1,cops=6,cars=4,
+ * ghosts=0,at=1,tune=1,inst=1" (everyone's; free: the race doesn't wait for the network, ghosts: players
+ * drive through each other, runtime/net.c; cops, cars: police and traffic, auto_grid; at, tune, inst: AT+,
+ * speedrun tuning and instant steering allowed, runtime/game.c).
  * The race's are the game's lists (the table at 0x5563e8: name, items, variable), each value the
  * position in its list: classLimiter 0x6fd504 (A, B, C, unlimited), oppnumber 0x6fd4d0 (none,
  * one, full grid), ai 0x6fd4f0 (normal, aggressive), opcars 0x6fd4d4 (none, class A, B, C, then
@@ -158,6 +160,12 @@ static char race_spec[256];
 static char game_name[24];                        /* "game=": the name the host's game gets, the one a client joins */
 static char hosted_name[24];                      /* the name of the game this game last created */
 static char joined_name[24];                      /* and of the one it last joined */
+static int grid_cops = -1, grid_traffic = -1;     /* "cops=", "cars=": police and traffic cars online (auto_grid); -1 as the game has it */
+static int spec_int(const char *key) {
+    const char *f = strstr(race_spec, key);
+    while (f && f != race_spec && f[-1] != ',') f = strstr(f + 1, key);
+    return f ? atoi(f + strlen(key)) : -1;
+}
 static void spec_game(void) {
     game_name[0] = 0;
     const char *g = strstr(race_spec, "game=");
@@ -168,6 +176,36 @@ static void spec_game(void) {
     }
     const char *f = strstr(race_spec, "free=");
     if (f && (f == race_spec || f[-1] == ',')) { extern void net_free_run(int on); net_free_run(atoi(f + 5)); }
+    grid_cops = spec_int("cops="); grid_traffic = spec_int("cars=");
+    extern void game_rules(int off); extern void net_ghost_players(int on);
+    game_rules((spec_int("inst=") == 0 ? 1 : 0) | (spec_int("at=") == 0 ? 2 : 0) | (spec_int("tune=") == 0 ? 4 : 0));
+    net_ghost_players(spec_int("ghosts=") == 1);
+}
+/* More police and traffic online. The game's car table, slots (0x6fd52c, 0x6c each) and car blocks
+ * (0x5e1120, 0x5eabe0) have room for 16 cars, and Hot Pursuit alone uses 12 (two racers, 6 police,
+ * 4 traffic). Online its set-up (0x474640 for a pursuit, 0x473bf0 for a single race) stops at 8:
+ * police 8 - traffic - players, 6 at most; traffic one car, and only with fewer than 4 players. So 7
+ * players had one police car and 8 had none. Here, called when the slots are filled (0x473b70, its
+ * callers' return addresses below), the police and traffic after the racers are filled in again as
+ * the room has it ("cops=6,cars=2" in the race line, everyone's: each game sets up its own grid).
+ * Kept to what the game has alone: 6 police, 7 traffic (4 in a pursuit), 16 cars in all. */
+int auto_grid(CPU *c) {
+    enum { SLOTS = 0x6fd52c, SLOT = 0x6c };
+    uint32_t from = RD32(c->r[ESP]); int pursuit = from == 0x474c3au;
+    if ((!pursuit && from != 0x473ea8u) || RD32(0x6fd3b0u) < 2 || (grid_cops < 0 && grid_traffic < 0)) return 0;
+    int racers = (int)(RD32(0x6fd518u) + RD32(0x6fd51cu) + RD32(0x6fd520u));
+    int cops = pursuit ? (int)RD32(0x6fd524u) : 0, traffic = (int)RD32(0x6fd528u);
+    if (pursuit && grid_cops >= 0 && !RD32(0x6fd51cu)) cops = grid_cops > 6 ? 6 : grid_cops;       /* (a player in a police car: the game's own, they are the police) */
+    if (grid_traffic >= 0) traffic = grid_traffic > (pursuit ? 4 : 7) ? (pursuit ? 4 : 7) : grid_traffic;
+    if (racers + cops > 16) cops = 16 - racers;
+    if (racers + cops + traffic > 16) traffic = 16 - racers - cops;
+    int k = racers;
+    for (int i = 0; i < cops; i++, k++) gcall(c, 0x473890u, SLOTS + SLOT * (uint32_t)k, (uint32_t)k, (i & 3) == 0, 0);
+    for (int i = 0; i < traffic; i++, k++) gcall(c, 0x473a70u, SLOTS + SLOT * (uint32_t)k, (uint32_t)k, 0, 0);
+    if (pursuit) WR32(0x6fd524u, (uint32_t)cops);
+    WR32(0x6fd528u, (uint32_t)traffic); WR32(0x6fd4e8u, traffic ? 0u : 1u); WR32(0x6fd510u, (uint32_t)k);
+    rt_log("auto: grid: %d racers, %d police, %d traffic", racers, cops, traffic);
+    return 0;
 }
 static void apply_race(void) {
     static const struct { const char *key; uint32_t addr; } F[] = {

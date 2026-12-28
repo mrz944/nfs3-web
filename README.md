@@ -33,8 +33,9 @@ network stack are replaced by a small runtime written for the web.
 - 🎮 **GPU rendering.** The game's Voodoo2 (Glide 3) path goes straight to WebGL 2 at a sharp integer scale.
 - 🌐 **Online play in the browser.** Up to 8 players per room, direct browser-to-browser
   connections (WebRTC) through TURN or the server when they can't connect, room browser, passwords and invite links.
+  Up to 6 police cars and 16 cars in all, and room rules: ghost players, AT+, tuning and instant steering allowed or not.
 - 🏁 **Lap records with replays.** Every player's best lap per track, under a name that's theirs
-  (a passphrase, no account), with the game's own replay of that race.
+  (a passphrase, no account), with the game's own replay of that race. Boards for all cars or class A, B or C.
 - 📱 **Phones and tablets.** Touch buttons, a thumb stick or tilt steering.
 - 🌍 **Hosted game files.** The server supplies the game files automatically. Each
   browser downloads them once and caches them in private storage.

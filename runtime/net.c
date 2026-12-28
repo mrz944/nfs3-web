@@ -146,7 +146,7 @@ void net_deliver(const uint8_t src[6], const uint8_t *p, int len) {
  * Game packets ("\xEAdat"): fe, payload length, seq, ack, CRC-16 (BE), payload.
  * A client's controls: payload 06 00 + 4 bytes; a bundle: 06 + 8 blocks of 4 (player
  * k in block k). CRC: reflected, table at 0x566b54 (poly 0xA001), init 0xFBEA, over
- * the bytes from fe on with the CRC bytes zero. Cars: 8 pointers at 0x5efac8, car k
+ * the bytes from fe on with the CRC bytes zero. Cars: 16 pointers at 0x5efac8, car k
  * = player k, then the AI; physics state at +0x98 (88 bytes). Our state packets (socket
  * 0x7ea5): 'S' 'Y', sender's car, count, sender's clock (u32 ms), the race's host (its node,
  * 6 bytes), then count x (car, 88 bytes). They go to the whole room, and a room can hold
@@ -165,6 +165,7 @@ void net_deliver(const uint8_t src[6], const uint8_t *p, int len) {
 #define MY_INDEX 0x7a2278u                /* the game's own player number (16 bits): 0 = the host, -2 while joining */
 #define CAR_STATE 0x98u
 #define CAR_BYTES 88
+#define CARS 16                           /* the game's car table: the players (up to 8), then the computer's cars (runtime/autopilot.c, grid) */
 #define SYNC_PORT 0x7ea5
 static int sync_on = -1;
 static int my_slot = -1;                  /* client: my block in the bundles (learned) */
@@ -177,8 +178,8 @@ static uint8_t my_ctl[4]; static uint8_t sent_ctl[256][4]; static double sent_t[
 static int slot_votes[8], votes_n;
 static double rtt_s = 0.1;               /* host: round trip to the clients (min over recent acks) */
 static double bundle_t[256];
-static struct { int have, tailed; double t; float lat; uint32_t half; uint8_t st[CAR_BYTES]; } remote[8];
-static double human_seen[8];             /* host: a client's state for this car arrived (it owns it) */
+static struct { int have, tailed; double t; float lat; uint32_t half; uint8_t st[CAR_BYTES]; } remote[CARS];
+static double human_seen[CARS];             /* host: a client's state for this car arrived (it owns it) */
 /* free running (below): what each player last said about itself */
 #define TAIL 14                           /* 'C', flags (1: its race is going; the host's 1<<k: it hears player k), controls (4), its race clock (u32, 1/256 samples), its half steps (u32) */
 #define HALF_STEP 0x7d36b0u               /* the race loop's next half step (64 a second) */
@@ -332,7 +333,7 @@ static void sync_state_in(const uint8_t src[6], const uint8_t *d, int n) {
     }
     for (int i = 0; i < cnt; i++) {
         const uint8_t *e = d + 14 + i * (1 + CAR_BYTES); int k = e[0];
-        if (k > 7 || k == (am_host ? 0 : my_slot)) continue;        /* never overwrite my own car */
+        if (k >= CARS || k == (am_host ? 0 : my_slot)) continue;        /* never overwrite my own car */
         remote[k].tailed = tailed; remote[k].half = half;
         remote[k].have = 1; remote[k].t = now; memcpy(remote[k].st, e + 1, CAR_BYTES);
         float lat = lat_of(src); remote[k].lat = lat < 0 ? lat : lat + extra;
@@ -395,11 +396,11 @@ void net_frame(void) {
     static double last_send;
     if (now - last_send >= 0.030) {
         last_send = now;
-        uint8_t pkt[4 + 14 + 8 * (1 + CAR_BYTES) + TAIL]; int cnt = 0, o = 18;
-        for (int k = 0; k < 8; k++) {
-            uint32_t c = car_ptr(k); if (!c) continue;
-            int mine = k == me || (am_host && k != 0 && now - human_seen[k] > 2.0);
-            if (!mine) continue;
+        uint8_t pkt[4 + 14 + CARS * (1 + CAR_BYTES) + TAIL]; int cnt = 0, o = 18, mine[CARS], others = 0;
+        for (int k = 0; k < CARS; k++) { mine[k] = car_ptr(k) && (k == me || (am_host && k != 0 && now - human_seen[k] > 2.0)); others += mine[k] && k != me; }
+        static int turn; turn ^= 1;           /* many computer cars: half of them each time, so a packet stays as small as with 8 cars */
+        for (int k = 0; k < CARS; k++) {
+            uint32_t c = car_ptr(k); if (!c || !mine[k] || (others > 5 && k != me && (k & 1) != turn)) continue;
             pkt[o] = (uint8_t)k; memcpy(pkt + o + 1, G + c + CAR_STATE, CAR_BYTES); o += 1 + CAR_BYTES; cnt++;
         }
         int tagged = state_head(pkt, me, now); pkt[7] = (uint8_t)cnt;
@@ -408,12 +409,12 @@ void net_frame(void) {
     }
     /* RT_SYNC_SMOOTH=ms: a position error is taken out a little every frame (this time constant)
      * instead of in halves as the states come in; free running's own default */
-    static float smooth_env = -2; static float err[8][3]; static double err_t;
+    static float smooth_env = -2; static float err[CARS][3]; static double err_t;
     if (smooth_env < -1) { const char *e = getenv("RT_SYNC_SMOOTH"); smooth_env = e ? (float)atof(e) / 1000.0f : -1; }
     float smooth = smooth_env >= 0 ? smooth_env : free_run_on() ? 0.1f : 0;
     if (smooth > 0) {
         float a = now - err_t < 0.5 ? 1.0f - expf(-(float)(now - err_t) / smooth) : 1.0f; err_t = now;
-        for (int k = 0; k < 8; k++) {
+        for (int k = 0; k < CARS; k++) {
             uint32_t c = k == me ? 0 : car_ptr(k);
             if (!c) err[k][0] = err[k][1] = err[k][2] = 0;           /* no race, or not in it: nothing left over for the next */
             if (!c || (err[k][0] == 0 && err[k][1] == 0 && err[k][2] == 0)) continue;
@@ -423,7 +424,7 @@ void net_frame(void) {
         }
     }
     pthread_mutex_lock(&sync_mu);
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < CARS; k++) {
         if (!remote[k].have || k == me) continue;
         remote[k].have = 0;
         if (now - remote[k].t > 0.25) continue;
@@ -537,7 +538,7 @@ void net_free_run(int on) {
     free_run = !!on;
     fr_count = 0; fr_running = 0; fr_off_ok = 0;                /* a new race, whatever the rings hold */
     memset(said, 0, sizeof said); memset(fr_plain_t, 0, sizeof fr_plain_t);
-    for (int k = 0; k < 8; k++) remote[k].tailed = 0;
+    for (int k = 0; k < CARS; k++) remote[k].tailed = 0;
     pthread_mutex_unlock(&sync_mu);
     rt_log("net: free running %s for the next race", on ? "on" : "off");
 }
@@ -550,6 +551,7 @@ static int all_free(uint32_t players, uint32_t me, double now) {
 static int free_race(void) {              /* an online race of the kinds this knows (two players, or a host's bundles) */
     return free_run_on() && sync_enabled() && RD32(0x6fd3b0u) > 1 && (int32_t)RD32(0x6fd3a0u) <= 1 && RD32(0x7a22e4u) < 2 && !RD32(0x6fd50cu);
 }
+int net_free_race(void) { return free_race(); }
 static void file_sample(uint32_t players, uint32_t me, double now) {
     for (uint32_t p = 0; p < players; p++) {
         uint32_t n = RD32(SAMPLES(p)), ring = 0x7d3714u + 0x200u * p + 4u * (n & 0x7fu), v = 0;
@@ -579,8 +581,14 @@ static void ghosts(int me, double now) {
 }
 static int ghost_of(uint32_t car) { for (int k = 0; k < 8; k++) if (ghost[k] && car_ptr(k) == car) return k + 1; return 0; }
 int net_player_ghost(int slot) { return slot >= 0 && slot < 8 && ghost[slot]; }
+/* "Ghost players" (the room's setting, the race line's "ghosts=1"): the players drive through each
+ * other, police, traffic and computer racers stay solid. Every game leaves the same pairs out. */
+static int all_ghosts;
+void net_ghost_players(int on) { if (on != all_ghosts) rt_log("net: players %s each other", on ? "drive through" : "bump into"); all_ghosts = on; }
+static int player_car(uint32_t car) { int n = (int)RD32(0x6fd514u); for (int k = 0; k < n && k < 8; k++) if (car_ptr(k) == car) return k + 1; return 0; }
 /* two cars close by (eax, edx), once a half step each pair: 1, they don't touch */
 int net_contact(CPU *c) {
+    if (all_ghosts && net_local_car() != -1 && player_car(c->r[EAX]) && player_car(c->r[EDX])) return 1;
     int a = ghost_of(c->r[EAX]), b = ghost_of(c->r[EDX]);
     if (!a && !b) return 0;
     double now = tnow();
@@ -591,7 +599,9 @@ int net_contact(CPU *c) {
 /* a car is drawn (eax) */
 int net_draw_car(CPU *c) {
     static int in; extern void glide_ghost(int on);
-    if (in || !ghost_of(c->r[EAX])) return 0;
+    if (in) return 0;
+    int other = all_ghosts && net_local_car() >= 0 ? player_car(c->r[EAX]) : 0;      /* ghost players: everyone but me see-through */
+    if (!(other && other != net_local_car() + 1) && !ghost_of(c->r[EAX])) return 0;
     uint32_t save[8]; memcpy(save, c->r, sizeof save);
     in = 1; glide_ghost(1);
     PUSH32(RET_SENTINEL); call_indirect(c, 0x4bb4c0u);
