@@ -180,13 +180,14 @@ static double bundle_t[256];
 static struct { int have, tailed; double t; float lat; uint32_t half; uint8_t st[CAR_BYTES]; } remote[8];
 static double human_seen[8];             /* host: a client's state for this car arrived (it owns it) */
 /* free running (below): what each player last said about itself */
-#define TAIL 14                           /* 'C', flags, controls (4), its race clock (u32, 1/256 samples), its half steps (u32) */
+#define TAIL 14                           /* 'C', flags (1: its race is going; the host's 1<<k: it hears player k), controls (4), its race clock (u32, 1/256 samples), its half steps (u32) */
 #define HALF_STEP 0x7d36b0u               /* the race loop's next half step (64 a second) */
 #define SAMPLES(p) (0x7d5718u + 4u * (uint32_t)(p))   /* controls filed in player p's ring */
 static int free_run_on(void);
-static struct { double t; uint8_t ctl[4]; uint32_t samples, half; int running; } said[8];
+static struct { double t; uint8_t ctl[4]; uint32_t samples, half; int running; uint8_t hears; } said[8];
 static double fr_off; static int fr_off_ok; /* client: the host's clock less ours, in samples (smoothed) */
 static double fr_last;                    /* when this game filed its last sample */
+static double fr_from;                    /* and since when it has done so without a break (a pause isn't silence) */
 /* this game's race clock now, in 1/256 samples: the samples filed, and the part of the next one gone by */
 static uint32_t race_clock(int me, double now) {
     double f = (now - fr_last) * 32.0 * 256.0;
@@ -316,7 +317,7 @@ static void sync_state_in(const uint8_t src[6], const uint8_t *d, int n) {
         uint32_t smp; memcpy(&smp, tail + 6, 4); memcpy(&half, tail + 10, 4);
         /* overtaken on the way by a newer one: nothing in it is news (a race started anew counts from 0 again) */
         if (now - said[from].t < 1.0 && said[from].half - half - 1u < 64u) { pthread_mutex_unlock(&sync_mu); return; }
-        said[from].t = now; memcpy(said[from].ctl, tail + 2, 4); said[from].samples = smp; said[from].half = half; said[from].running = tail[1] & 1;
+        said[from].t = now; memcpy(said[from].ctl, tail + 2, 4); said[from].samples = smp; said[from].half = half; said[from].running = tail[1] & 1; said[from].hears = tail[1];
         if (am_host && from > 0) human_seen[from] = now;
         if (!am_host && from == 0 && said[0].running) {   /* the host's clock: where it is now against ours */
             float lat = lat_of(src); if (lat < 0) lat = 0.05f;
@@ -355,12 +356,15 @@ static int state_head(uint8_t *pkt, int me, double now) {
     pthread_mutex_unlock(&sync_mu);
     return tagged;
 }
+static double fr_plain_t[8];              /* a player's controls came in the game's own packets */
 static int state_tail(uint8_t *o, int me, int running, double now) {
     o[0] = 'C'; o[1] = (uint8_t)running; memcpy(o + 2, my_ctl, 4);
+    if (me == 0) for (int k = 1; k < 8; k++) if (now - said[k].t < 1.0 || now - fr_plain_t[k] < 1.0) o[1] |= (uint8_t)(1u << k);
     uint32_t v = race_clock(me, now); memcpy(o + 6, &v, 4); v = RD32(HALF_STEP); memcpy(o + 10, &v, 4);
     return TAIL;
 }
 static int fr_running;                    /* free running: this game's race clock is going (under sync_mu) */
+static void ghosts(int me, double now);
 /* once a frame on the game thread: send my cars, apply the others' */
 void net_frame(void) {
     if (!sync_enabled()) return;
@@ -449,6 +453,7 @@ void net_frame(void) {
         s[0] = cur[0] + ex * f; s[1] = cur[1] + ey * f; s[2] = cur[2] + ez * f;
         memcpy(G + c + CAR_STATE, s, CAR_BYTES);
     }
+    ghosts(me, now);
     pthread_mutex_unlock(&sync_mu);
 }
 
@@ -522,7 +527,6 @@ static int free_run_on(void) {
     return free_run;
 }
 static uint32_t fr_count; static double fr_t0; static unsigned fr_ticks, fr_more, fr_less, fr_held;
-static double fr_plain_t[8];              /* a player's controls came in the game's own packets */
 /* the next race runs free, or not (runtime/autopilot.c, as it takes on a new race; the game's thread) */
 void net_free_run(int on) {
     if (free_run_on() == !!on) return;
@@ -554,6 +558,44 @@ static void file_sample(uint32_t players, uint32_t me, double now) {
     fr_count++;
     WR32(0x560104u, fr_count - 1u);
 }
+/* A player who isn't heard any more (NFS5 does the same): after GHOST_S its car is a ghost, drawn
+ * see-through and touching no other car, since where it really is nobody knows; it still drives on
+ * the road and stops at the walls. Heard again, it is solid as soon as no car is close to it
+ * (a car that comes back inside another would be thrown out of it). Each game goes by what it
+ * hears itself. The race's end is the game's own: it stops waiting for a silent player after a while. */
+#define GHOST_S 1.5
+static uint8_t ghost[8]; static double ghost_near[8];      /* (the game's thread) */
+static void ghosts(int me, double now) {
+    int on = free_race() && fr_running;
+    for (int k = 0; k < 8; k++) {
+        double t = said[k].t > fr_plain_t[k] ? said[k].t : fr_plain_t[k]; if (t < fr_from) t = fr_from;
+        double silent = on && k != me && k < (int)RD32(0x6fd514u) && car_ptr(k) ? now - t : 0;
+        if (silent > GHOST_S && !ghost[k]) { ghost[k] = 1; rt_log("net: player %d isn't heard: a ghost until it is", k); }
+        else if (ghost[k] && silent <= GHOST_S && (!on || now - ghost_near[k] > 0.25)) { ghost[k] = 0; if (on) rt_log("net: player %d is back", k); }
+    }
+}
+static int ghost_of(uint32_t car) { for (int k = 0; k < 8; k++) if (ghost[k] && car_ptr(k) == car) return k + 1; return 0; }
+int net_player_ghost(int slot) { return slot >= 0 && slot < 8 && ghost[slot]; }
+/* two cars close by (eax, edx), once a half step each pair: 1, they don't touch */
+int net_contact(CPU *c) {
+    int a = ghost_of(c->r[EAX]), b = ghost_of(c->r[EDX]);
+    if (!a && !b) return 0;
+    double now = tnow();
+    if (a) ghost_near[a - 1] = now;
+    if (b) ghost_near[b - 1] = now;
+    return 1;
+}
+/* a car is drawn (eax) */
+int net_draw_car(CPU *c) {
+    static int in; extern void glide_ghost(int on);
+    if (in || !ghost_of(c->r[EAX])) return 0;
+    uint32_t save[8]; memcpy(save, c->r, sizeof save);
+    in = 1; glide_ghost(1);
+    PUSH32(RET_SENTINEL); call_indirect(c, 0x4bb4c0u);
+    glide_ghost(0); in = 0;
+    memcpy(c->r, save, sizeof save);
+    return 1;
+}
 /* RT_DRIVE=file[:side[:speed]] (testing): drives this player's car along a line of "x z speed"
  * points, `side` metres to its right, at `speed` times its speed: two cars that race like cars.
  * A line that ends where it began is a lap: round and round */
@@ -579,6 +621,13 @@ static void test_drive(uint32_t me, uint32_t at) {
     e = atan2f(sinf(e), cosf(e));
     float st = e * 200.0f, go = fmaxf(r[t][2] * scale, 14.0f); if (fabsf(e) > 0.35f) go = 14.0f;
     if (!lap && k >= n - 6) go = 0;
+    static int aim = -2; if (aim == -2) aim = getenv("RT_DRIVE_AT") ? atoi(getenv("RT_DRIVE_AT")) : -1;   /* =player: straight at that player's car, from 40 m on */
+    if (aim >= 0 && car_ptr(aim)) {
+        float o[3]; memcpy(o, G + car_ptr(aim) + CAR_STATE, 12);
+        if (hypotf(o[0] - p[0], o[2] - p[2]) < 40) {
+            e = atan2f(o[0] - p[0], o[2] - p[2]) - atan2f(w[0], w[2]); st = atan2f(sinf(e), cosf(e)) * 200.0f; go = 9;
+        }
+    }
     WR8(at, (uint8_t)(int8_t)(st > 127 ? 127 : st < -127 ? -127 : st));
     WR8(at + 1, v < go ? 255 : 0); WR8(at + 2, v > go + 4 ? 160 : 0);
 }
@@ -590,6 +639,7 @@ int net_own_controls(CPU *c) {
     uint32_t players = RD32(0x6fd514u), me = RD32(0x6fd4f4u), at = c->r[EAX];
     if (players < 2 || players > 8 || me >= players) return 0;
     double now = tnow(); int host = me == 0;
+    if (now - fr_last > 0.5) fr_from = now;                    /* a new race, a pause, a computer that froze */
     pthread_mutex_lock(&sync_mu);
     memcpy(my_ctl, G + at, 4); last_race_pkt = now;
     if (host) am_host = 1; else { am_client = 1; my_slot = (int)me; }
@@ -659,6 +709,9 @@ int net_got_controls(CPU *c) {
         }
     } else for (uint32_t p = 0; p < players && p < 8; p++) if (p != me) {
         if (p == 0) fr_plain_t[0] = now;
+        /* the host packs in everyone's, also of a player it doesn't hear any more: its last ones, no
+         * sign of life (an older version doesn't say whom it hears: then not me either) */
+        else if (now - said[0].t < 1.0 && (said[0].hears >> me & 1) && !(said[0].hears >> p & 1)) continue;
         if (now - said[p].t > 1.0) { memcpy(said[p].ctl, G + d + 1 + 4 * p, 4); fr_plain_t[p] = now; }
     }
     pthread_mutex_unlock(&sync_mu);

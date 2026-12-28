@@ -57,6 +57,8 @@ HOOK_ENTRY = {
         0x4C67A0: "net_take_controls",   # a step's controls: online, this player's newest (runtime/net.c)
         0x4C60C0: "net_own_controls",    # the input timer's sample, online: the race's own clock (runtime/net.c, free running)
         0x4C61E0: "net_got_controls",    # controls in from the network (free running keeps them out of the ring)
+        0x430C80: "net_contact",         # two cars close by: do they touch? Not a ghost (a player who isn't heard any more)
+        0x4BB4C0: "net_draw_car",        # a car is drawn: a ghost see-through
     },
 }
 

@@ -609,6 +609,7 @@ void autopilot_frame(void) {
         for (int k = 0; k < 8; k++) {                                /* as the lap code does on the last lap (0x4ce479) */
             uint32_t p = RD32(0x5efac8u + 4u * (uint32_t)k);
             if (!p || p >= GUEST_SIZE - 0x1000 || !RD32(p + 0x2bc) || RD32(p + 0x2c4) == 3) continue;   /* 0x2bc: 2 this machine's player, 1 another, 0 none */
+            extern int net_player_ghost(int slot); if (net_player_ghost((int)RD32(p + 0x1f0))) continue;      /* (who left doesn't get there) */
             for (uint32_t i = 0; i < laps && i < 8; i++) WR32(p + 0x240 + 4 * i, clock / laps + (uint32_t)(7 - k) * 32);
             WR32(p + 0x204, laps); WR32(p + 0x234, laps); WR32(p + 0x228, clock + (uint32_t)(7 - k) * 32 * laps); WR32(p + 0x2c4, 3);
             WR32(p + 0x224, laps * RD32(0x5dd940u));

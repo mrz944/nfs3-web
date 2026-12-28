@@ -198,7 +198,7 @@ static uint32_t gltex_par[GPU_MAX_TEX];  /* filter/wrap last set on each texture
 static float max_scale = 4;             /* upper limit for the render scale (rt_gpu_set_max_scale): 1-4 in
                                           * whole steps, or 0.5-1 when the GPU can't keep up even at 1x */
 static GFrame *shown;
-static GLint u_res, u_has_tex, u_cc, u_ac, u_tc, u_inv, u_const, u_fogc, u_chroma, u_atest, u_aref, u_fog_on, u_chroma_on;
+static GLint u_ghost, u_res, u_has_tex, u_cc, u_ac, u_tc, u_inv, u_const, u_fogc, u_chroma, u_atest, u_aref, u_fog_on, u_chroma_on;
 static GLint ub_swz, ub_rect, ub_key;
 GLuint gpu_target_fbo;                  /* where the finished picture goes (0 = window) */
 
@@ -219,7 +219,7 @@ static const char *FS =
     "in vec4 v_colw; in float v_w; in vec2 v_st;\n"
     "uniform sampler2D u_tex; uniform sampler2D u_fog;\n"
     "uniform bool u_has_tex; uniform ivec4 u_cc, u_ac, u_tc, u_inv;\n"
-    "uniform vec4 u_const, u_fogc, u_chroma; uniform int u_atest; uniform float u_aref; uniform bool u_fog_on, u_chroma_on;\n"
+    "uniform vec4 u_const, u_fogc, u_chroma; uniform int u_atest; uniform float u_aref; uniform bool u_fog_on, u_chroma_on; uniform float u_ghost;\n"
     "out vec4 o;\n"
     "vec3 fac3(int f, vec3 l, float la, float oa, vec4 t) {\n"
     "  if (f == 0) return vec3(0.0); if (f == 1) return l; if (f == 2) return vec3(oa); if (f == 3) return vec3(la);\n"
@@ -269,6 +269,7 @@ static const char *FS =
     "    float f = texture(u_fog, vec2((log2(max(w, 1.0)) * 16.0 + 0.5) / 256.0, 0.5)).r;\n"
     "    rgb = mix(rgb, u_fogc.rgb, f);\n"
     "  }\n"
+    "  if (u_ghost != 0.0) a = u_ghost < 0.0 ? -u_ghost : a * u_ghost;\n"
     "  o = vec4(rgb, a);\n"
     "}\n";
 /* textured quad for overlays / software frames / the final blit */
@@ -303,7 +304,7 @@ static void gl_init(void) {
     u_cc = glGetUniformLocation(prog, "u_cc"); u_ac = glGetUniformLocation(prog, "u_ac"); u_tc = glGetUniformLocation(prog, "u_tc");
     u_inv = glGetUniformLocation(prog, "u_inv"); u_const = glGetUniformLocation(prog, "u_const"); u_fogc = glGetUniformLocation(prog, "u_fogc");
     u_chroma = glGetUniformLocation(prog, "u_chroma"); u_atest = glGetUniformLocation(prog, "u_atest"); u_aref = glGetUniformLocation(prog, "u_aref");
-    u_fog_on = glGetUniformLocation(prog, "u_fog_on"); u_chroma_on = glGetUniformLocation(prog, "u_chroma_on");
+    u_ghost = glGetUniformLocation(prog, "u_ghost"); u_fog_on = glGetUniformLocation(prog, "u_fog_on"); u_chroma_on = glGetUniformLocation(prog, "u_chroma_on");
     glUseProgram(prog);
     glUniform1i(glGetUniformLocation(prog, "u_tex"), 0); glUniform1i(glGetUniformLocation(prog, "u_fog"), 1);
     prog_blit = link(VSB, FSB);
@@ -364,6 +365,7 @@ static void upload_tex(int slot) {
     gltex_ver[slot] = t->version; gltex_par[slot] = 0;
 }
 
+#define GHOST_ALPHA 0.45f
 static const GLenum cmp_gl[8] = { GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS };
 static GLenum blend_gl(int f, int src) {
     switch (f) {
@@ -411,7 +413,12 @@ static void apply_state(const GState *s, const GFrame *f) {
     color4(u_const, s->constant_color); color4(u_fogc, s->fog_color); color4(u_chroma, s->chroma_color);
     glUniform1i(u_atest, s->alpha_test); glUniform1f(u_aref, (float)s->alpha_ref);
     glUniform1i(u_fog_on, (s->fog_mode & 0xFF) != 0); glUniform1i(u_chroma_on, s->chroma_mode != 0);
-    if (s->blend_src == 4 && s->blend_dst == 0) glDisable(GL_BLEND);
+    int opaque = s->blend_src == 4 && s->blend_dst == 0;
+    static float ghost;                    /* see-through: what is opaque gets this alpha (< 0), the rest its own times this (> 0) */
+    float gh = !s->ghost ? 0 : opaque ? -GHOST_ALPHA : GHOST_ALPHA;
+    if (gh != ghost) { ghost = gh; glUniform1f(u_ghost, gh); }
+    if (s->ghost && opaque) { glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE); }
+    else if (opaque) glDisable(GL_BLEND);
     else { glEnable(GL_BLEND); glBlendFuncSeparate(blend_gl(s->blend_src, 1), blend_gl(s->blend_dst, 0), blend_gl(s->blend_asrc, 1), blend_gl(s->blend_adst, 0)); }
     if (s->depth_mode) { glEnable(GL_DEPTH_TEST); glDepthFunc(cmp_gl[s->depth_func & 7]); glDepthMask(s->depth_mask ? GL_TRUE : GL_FALSE); }
     else { glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); }
