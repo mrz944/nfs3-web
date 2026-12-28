@@ -1,20 +1,23 @@
-// The Discord server for the browser builds (nfs2se.xyz, nfs3.xyz, nfs4.xyz): its layout and
+// The Discord server for the browser builds (nfs2se.xyz, nfs3.xyz, nfs4.xyz, nfs5.xyz): its layout and
 // texts. tools/discord/setup.mjs makes the server match this file; edit here and run it again.
 //
 // In texts, {#name} becomes a link to that channel and {@Role} a mention of that role.
 // Each message is at most 2000 characters (Discord's limit; setup.mjs checks).
 
-// The games. Adding one (NFS5) = a line here: it shows up in the forum tags and the texts below.
-// dir: its checkout next to this repository (for changelog.mjs).
+// The games. Adding one = a line here: it shows up in the forum tags, gets its channel, and is in
+// the lists below (the texts that say something about each game are by hand). A tag is at most 20
+// characters. dir: its checkout next to this repository (for changelog.mjs); repo: left out while the source
+// isn't public; from: its first day in #changelog.
 export const GAMES = [
-  { tag: 'NFS II SE', emoji: '🟨', name: 'Need for Speed II: Special Edition', year: 1997, site: 'nfs2se.xyz', repo: 'mrz944/nfs2se-web', dir: 'nfs2-webgl' },
-  { tag: 'NFS III', emoji: '🟦', name: 'Need for Speed III: Hot Pursuit', year: 1998, site: 'nfs3.xyz', repo: 'mrz944/nfs3-web', dir: 'nfs3-webgl' },
-  { tag: 'NFS4 High Stakes', emoji: '🟥', name: 'Need for Speed: High Stakes', year: 1999, site: 'nfs4.xyz', repo: 'mrz944/nfs4-web', dir: 'nfs4-webgl' },
+  { tag: 'NFS II SE', emoji: '🟨', name: 'Need for Speed II: Special Edition', year: 1997, site: 'nfs2se.xyz', channel: 'nfs2se', repo: 'mrz944/nfs2se-web', dir: 'nfs2-webgl' },
+  { tag: 'NFS III', emoji: '🟦', name: 'Need for Speed III: Hot Pursuit', year: 1998, site: 'nfs3.xyz', channel: 'nfs3', repo: 'mrz944/nfs3-web', dir: 'nfs3-webgl' },
+  { tag: 'NFS4 High Stakes', emoji: '🟥', name: 'Need for Speed: High Stakes', year: 1999, site: 'nfs4.xyz', channel: 'nfs4', repo: 'mrz944/nfs4-web', dir: 'nfs4-webgl' },
+  { tag: 'NFS5 Porsche', emoji: '🟩', name: 'Need for Speed: Porsche Unleashed', year: 2000, site: 'nfs5.xyz', channel: 'nfs5', dir: 'nfs5-webgl', from: '2026-12-28' },
 ];
 
 export const SERVER = {
   name: 'NFS Classics Web',
-  description: 'Classic Need for Speed PC games recompiled to run in your browser: nfs2se.xyz, nfs3.xyz and nfs4.xyz. Fan project.',
+  description: 'Classic Need for Speed PC games in your browser: nfs2se.xyz, nfs3.xyz, nfs4.xyz and nfs5.xyz. Fan project.',
   // Discord's own messages (a new member joined, boosts) go to this channel. Flags: 4 no setup
   // tips, 8 no "wave to say hi" button under join messages (members can't post there).
   systemChannel: 'welcome', systemChannelFlags: 4 | 8,
@@ -35,7 +38,7 @@ export const CHANNELS = [
   { key: 'info', kind: 'category', name: 'Start here' },
   { key: 'rules', kind: 'text', parent: 'info', name: 'rules', readonly: true, topic: 'Server rules and links to the games. Read before posting.' },
   { key: 'welcome', kind: 'text', parent: 'info', name: 'welcome', readonly: true, topic: 'New members show up here. Say hi in #general-english or #general-international.' },
-  { key: 'changelog', kind: 'announcement', parent: 'info', name: 'changelog', readonly: true, topic: 'What changed on nfs2se.xyz, nfs3.xyz and nfs4.xyz. Follow it to get updates in your own server.' },
+  { key: 'changelog', kind: 'announcement', parent: 'info', name: 'changelog', readonly: true, topic: 'What changed on nfs2se.xyz, nfs3.xyz, nfs4.xyz and nfs5.xyz. Follow it to get updates in your own server.' },
   { key: 'faq', kind: 'text', parent: 'info', name: 'faq', readonly: true, topic: 'Common questions: browsers, game files, phones, controllers, online races.' },
 
   { key: 'community', kind: 'category', name: 'Community' },
@@ -43,10 +46,11 @@ export const CHANNELS = [
   { key: 'general', kind: 'text', parent: 'community', name: 'general-english', was: ['general'], topic: 'In English: talk about the games, races, old memories. Other languages in #general-international. Bugs go to #bug-reports, ideas to #suggestions.' },
   { key: 'international', kind: 'text', parent: 'community', name: 'general-international', topic: 'Any language: find players who speak yours. Bugs go to #bug-reports, ideas to #suggestions.' },
   { key: 'help', kind: 'text', parent: 'community', name: 'help', topic: 'Stuck? Say which game, your browser and device, and what you see.' },
+  ...GAMES.map((g) => ({ key: g.channel, kind: 'text', parent: 'community', name: g.channel })),   // one per game
 
   // racing together: find people here, talk while racing in the voice channels (limit: players per room)
   { key: 'race', kind: 'category', name: 'Race together', was: ['Voice Channels'] },
-  { key: 'lfr', kind: 'text', parent: 'race', name: 'find-a-race', topic: 'Want to race online? Say which game, which track if you like, and when (with your time zone), and post the invite link of your room from the start page. Then hop into a voice channel. Daily races on nfs3.xyz at 13:00 and 20:00 Polish time.' },
+  { key: 'lfr', kind: 'text', parent: 'race', name: 'find-a-race', topic: 'Want to race online? Say which game, which track if you like, and when (with your time zone), and post the invite link of your room from the start page. Then hop into a voice channel. Daily race on every site at 20:00 Polish time, on nfs3.xyz at 13:00 too.' },
   { key: 'lobby', kind: 'voice', parent: 'race', name: 'Lobby', was: ['General'] },
   { key: 'race1', kind: 'voice', parent: 'race', name: 'Race 1', limit: 8 },
   { key: 'race2', kind: 'voice', parent: 'race', name: 'Race 2', limit: 8 },
@@ -103,6 +107,7 @@ ${siteList}
 - {#suggestions}: ideas for the games and the sites
 - {#changelog}: what changed, follow it for updates
 - {#find-a-race}: find players for an online race, then talk in the voice channels while you race
+- ${GAMES.map((g) => `{#${g.channel}}`).join(', ')}: talk about one game
 - {#general-english}: everything else, in English
 - {#general-international}: everything else, in any language
 - {#welcome}: new members arriving`,
@@ -127,39 +132,38 @@ The original PC games, statically recompiled: their x86 code is translated to C 
 ${siteList}
 
 **Do I need my own copy of the game?**
-- **NFS II SE and NFS III:** no setup. The game files download once into your browser's private storage, then Start is one click.
-- **NFS4 High Stakes:** yes. Install it with VEG's Modern Patch, then pick its folder on the page once. It is copied into the browser's storage and never uploaded.
+No. On all four sites the game files download once (350 to 530 MB) into your browser's private storage. After that, Play is one click.
 
 **Which browsers work?**
 Recent Chrome, Edge, Firefox or Safari, with WebGL 2. A desktop or laptop gives the best results. If the page says WebGL 2 is missing or the game runs very slowly, turn on hardware acceleration in your browser's settings.
 
 **Can I play on a phone or tablet?**
-NFS II SE and NFS III have on-screen touch controls: turn the phone sideways. On iPhone, Safari can't go fullscreen; use Share → **Add to Home Screen** and play from that icon. NFS4 is desktop only for now.
+Yes, every game has on-screen touch controls: turn the phone sideways. On iPhone, Safari can't go fullscreen; use Share → **Add to Home Screen** and play from that icon (the game downloads once more there).
 
 **Gamepads and wheels?**
-On nfs2se.xyz and nfs3.xyz: turn on *Gamepads and wheels* in Game Settings, press a button on the controller, then Start. Set the buttons up in the game's own controller options.`,
+- **NFS II SE, NFS III and NFS4:** turn on *Gamepads and wheels* in Options and press a button on the controller when the page asks for it. The left stick steers, the triggers are gas and brake.
+- **NFS5 Porsche:** plug it in and drive, rumble included. Options lists the buttons.`,
 
 `**How do online races work?**
-Make a room on the start page (or join one) and share the invite link. Everyone clicks Start Game, then picks the game's network (IPX) mode: one player creates the game, the others join it. Each start page has a step-by-step guide. Up to 8 players per room.
+Open *Play Online*. **Quick Race** finds you a room, or make your own and share its invite link. Click **Ready**: when at least two players are ready, the race starts by itself. Up to 8 players per room. Look for others in {#find-a-race}.
 
 **Is there a daily race?**
-Yes, two on nfs3.xyz: at 13:00 and 20:00 Polish time (CET/CEST). The start page shows them in your own time with a Join button, and can notify you 10 minutes before.
+Yes, on every site at 20:00 Polish time (CET/CEST), and on nfs3.xyz at 13:00 too. The start page shows it in your own time and can notify you 10 minutes before.
 
 **Lap records?**
-nfs2se.xyz and nfs3.xyz list each player's best lap per track and direction on the start page. Laps driven with mods on don't count.
-On nfs3.xyz your name and laps belong to you: change the name any time and your records follow. To race as you on another device, use **Use on another device** under Your name: its 8 words (your passphrase) bring your name and laps there. Your player id, never the passphrase, is in the site's technical logs, so problems you report can be found.
+Every site lists each player's best laps per track. Your name and laps belong to you: change the name any time and your records follow. To race as you on another device, use **Use on another device** under Your name: its 8 words (your passphrase) bring your name and laps there. Each site has its own. Your player id, never the passphrase, is in the site's technical logs, so problems you report can be found.
 
 **Where are my saves and settings?**
 In your browser's storage for that site, together with the game files. Clearing the site's data deletes them, and the game downloads again.
 
 **It stutters or runs slowly.**
-Close other heavy tabs, plug in your laptop, check hardware acceleration is on. Game Settings has an FPS counter. If it stays bad, post in {#help} with your browser, device and FPS.
+Close other heavy tabs, plug in your laptop, check hardware acceleration is on. Options has an FPS counter. If it stays bad, post in {#help} with your browser, device and FPS.
 
 **Something broke.**
 Post in {#bug-reports} with the game and device tags. The more detail, the faster the fix.
 
 **Is the source code available?**
-Yes, for the runtime and the pages: ${GAMES.map((g) => `<https://github.com/${g.repo}>`).join(' · ')}. The games' own code and data aren't in the repositories.`,
+Yes, for the runtime and the pages of ${GAMES.filter((g) => g.repo).map((g) => `${g.tag}: <https://github.com/${g.repo}>`).join(' · ')}. The games' own code and data aren't in the repositories.`,
   ],
 };
 

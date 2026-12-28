@@ -1,13 +1,13 @@
 # Discord server
 
-One server for all the browser builds (nfs2se.xyz, nfs3.xyz, nfs4.xyz, and later ones). Its
+One server for all the browser builds (nfs2se.xyz, nfs3.xyz, nfs4.xyz, nfs5.xyz). Its
 layout and texts are in `tools/discord/content.mjs`; `tools/discord/setup.mjs` makes the server
 match that file, and can be run again after any edit.
 
 | Category | Channels |
 |---|---|
 | Start here | `#rules` (read-only, the Community rules channel), `#welcome` (read-only; Discord's join messages), `#changelog` (announcements, can be followed from other servers), `#faq` (read-only) |
-| Community | `#general-english`, `#general-international` (any language), `#help` |
+| Community | `#general-english`, `#general-international` (any language), `#help`, and one channel per game: `#nfs2se`, `#nfs3`, `#nfs4`, `#nfs5` |
 | Feedback | `#bug-reports` and `#suggestions`: forums, a tag required (game; device for bugs), status tags only moderators can set |
 | Staff | `#mod-chat`: Developer and Moderator only; Discord's Community notices and AutoMod alerts go here |
 
@@ -47,7 +47,7 @@ of `content.mjs`; to retire it, kick it and reset its token.
 ## Changelog
 
 Each site has a changelog for players in `web/changelog.json` (this repository and the
-`nfs2-webgl` and `nfs4-webgl` checkouts next to it): one entry per day (05:00 to 05:00 Polish
+`nfs2-webgl`, `nfs4-webgl` and `nfs5-webgl` checkouts next to it): one entry per day (05:00 to 05:00 Polish
 time), newest first, each change marked `new`, `improved` or `fixed`. The start page shows it
 under **What's New…** in the menu (also at `https://nfs3.xyz/#changelog`); the button says NEW
 until a visitor has seen the newest day. The file is read when the page loads, so an edit is live

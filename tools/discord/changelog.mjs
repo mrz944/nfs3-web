@@ -43,6 +43,7 @@ for (const g of GAMES) {
   if (!existsSync(f)) { console.log(`${g.tag}: no ${f}, skipped`); continue; }
   for (const day of JSON.parse(readFileSync(f, 'utf8')).days) {
     if (!/^\d{4}-\d\d-\d\d$/.test(day.date)) throw new Error(`${f}: bad date ${day.date}`);
+    if (g.from && day.date < g.from) continue;            // before the game was on the server
     if (!byDate.has(day.date)) byDate.set(day.date, []);
     byDate.get(day.date).push({ g, items: day.items });
   }
@@ -50,8 +51,15 @@ for (const g of GAMES) {
 const esc = (s) => s.replace(/([*_~`|>\\])/g, '\\$1');
 const dateText = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 function messages(date) {
-  const parts = byDate.get(date).map(({ g, items }) =>
-    `### ${g.emoji} ${g.tag} · <https://${g.site}/#changelog>\n` + items.map(([k, t]) => `- **${KIND[k] || k}:** ${esc(t)}`).join('\n'));
+  const parts = byDate.get(date).flatMap(({ g, items }) => {
+    const head = `### ${g.emoji} ${g.tag} · <https://${g.site}/#changelog>`, some = [head];
+    for (const [k, t] of items) {                         // one game's long day: on in a next message
+      const line = `\n- **${KIND[k] || k}:** ${esc(t)}`;
+      if (some.at(-1).length + line.length > 1950) some.push(`${head} (more)`);
+      some[some.length - 1] += line;
+    }
+    return some;
+  });
   const out = [];                                         // split between games at 2000 characters
   let cur = `## ${dateText(date)}`;
   for (const p of parts) {
@@ -59,7 +67,7 @@ function messages(date) {
     cur += (cur ? '\n' : '') + p;
   }
   out.push(cur);
-  for (const m of out) if (m.length > 2000) throw new Error(`${date}: one game's changes are longer than a Discord message`);
+  for (const m of out) if (m.length > 2000) throw new Error(`${date}: one change is longer than a Discord message`);
   return out;
 }
 
@@ -70,10 +78,19 @@ if (typeof state.changelog !== 'object' || Array.isArray(state.changelog)) state
 const posted = state.changelog;                         // date -> [message ids]
 const save = () => writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
 
+async function post(content) {
+  const m = await api('POST', `/channels/${log.id}/messages`, { content, flags: 4, allowed_mentions: { parse: [] } });   // 4: no link previews
+  // publish to following servers: at most 10 an hour per channel, so don't wait on the limit
+  if (log.type === 5) await api('POST', `/channels/${log.id}/messages/${m.id}/crosspost`, undefined, false).catch((e) => console.log(`  not published to followers (${e.status})`));
+  return m.id;
+}
+
 for (const date of [...byDate.keys()].sort()) {
   const want = messages(date), ids = posted[date] || [];
   if (ids.length) {
-    if (ids.length !== want.length) { console.log(`${date}: posted as ${ids.length} message(s), now ${want.length}: delete those messages in Discord and remove the date from build/discord/state.json to post it again`); continue; }
+    // the newest day in the channel may still grow (the rest goes below it); an older one can't
+    const newest = !Object.keys(posted).some((d) => d > date && posted[d].length);
+    if (ids.length > want.length || (ids.length < want.length && !newest)) { console.log(`${date}: posted as ${ids.length} message(s), now ${want.length}: delete those messages in Discord and remove the date from build/discord/state.json to post it again`); continue; }
     for (let i = 0; i < ids.length; i++) {
       const m = await api('GET', `/channels/${log.id}/messages/${ids[i]}`).catch((e) => { if (e.status === 404) return null; throw e; });
       if (!m) { console.log(`${date}: message ${i + 1} was deleted in Discord; remove the date from build/discord/state.json to post it again`); continue; }
@@ -82,16 +99,16 @@ for (const date of [...byDate.keys()].sort()) {
       await api('PATCH', `/channels/${log.id}/messages/${ids[i]}`, { content: want[i], allowed_mentions: { parse: [] } });
       console.log(`${date}: edited message ${i + 1}`);
     }
+    if (want.length > ids.length) {
+      if (DRY) { console.log(`---- ${date}: would add\n${want.slice(ids.length).join('\n---- (next message)\n')}\n`); continue; }
+      for (const content of want.slice(ids.length)) { ids.push(await post(content)); posted[date] = ids; save(); }
+      console.log(`${date}: now ${want.length} messages`);
+    }
     continue;
   }
   if (DRY) { console.log(`---- ${date}: would post\n${want.join('\n---- (next message)\n')}\n`); continue; }
   const out = [];
-  for (const content of want) {
-    const m = await api('POST', `/channels/${log.id}/messages`, { content, flags: 4, allowed_mentions: { parse: [] } });   // 4: no link previews
-    out.push(m.id);
-    // publish to following servers: at most 10 an hour per channel, so don't wait on the limit
-    if (log.type === 5) await api('POST', `/channels/${log.id}/messages/${m.id}/crosspost`, undefined, false).catch((e) => console.log(`  not published to followers (${e.status})`));
-  }
+  for (const content of want) out.push(await post(content));
   posted[date] = out; save();
   console.log(`${date}: posted`);
 }
