@@ -1436,7 +1436,8 @@ async function start() {
       log('ERROR game exited, code', code); track('error', { kind: 'exit', msg: 'code ' + code }); gameStopped('The game closed itself (see the log). Reload the page to start again.');
     },
     // the screen in pixels, landscape: the game offers the resolutions that fit (glide.c)
-    arguments: ['/opfs/nfs3', `RT_SCREEN=${settings.screen === 'auto' ? screenPixels() : settings.screen}`, ...(settings.unlock ? [] : ['RT_LOCKED=1']), ...(settings.instant ? ['RT_INSTANT_STEER=1'] : []), ...(settings.gears ? ['RT_SMART_GEARS=1'] : []), ...(settings.tuning ? ['RT_TUNING=1'] : [])],
+    arguments: ['/opfs/nfs3', `RT_SCREEN=${settings.screen === 'auto' ? screenPixels() : settings.screen}`, ...(settings.unlock ? [] : ['RT_LOCKED=1']), ...(settings.instant ? ['RT_INSTANT_STEER=1'] : []), ...(settings.gears ? ['RT_SMART_GEARS=1'] : []), ...(settings.tuning ? ['RT_TUNING=1'] : []),
+      ...(new URLSearchParams(location.search).has('freerun') ? ['RT_FREE_RUN=1'] : [])],
     // controllers before the game looks for them (it does once, right at start)
     preRun: [(m) => { try { writePads(m); } catch {} }],
     print: (t) => console.log(t),
