@@ -1,101 +1,99 @@
 <!doctype html>
-<!-- The Discord server icon and the bot's avatar (own artwork, the sites' fonts), 512x512.
-     ?icon=server -> server-icon.png, ?icon=bot -> bot-avatar.png (setup.mjs uploads them). To
-     redraw: serve the repository root over http (the fonts are in web/fonts) and screenshot the
-     page at 512x512, e.g. chrome --headless --window-size=512,512 --screenshot=server-icon.png URL.
-     Discord shows both as circles, down to 32 px: what matters sits inside the circle, and is bold. -->
+<!-- The Discord server icon and Pit Crew's avatar: own artwork, drawn the way the sites draw theirs
+     (web/index.html): metal lettering and pixel scenes, an ordered dither to few levels a colour.
+     tools/discord/render-icons.mjs makes server-icon.png and bot-avatar.png from it (setup.mjs uploads
+     them). Discord shows the server's as a rounded square and the avatar as a circle, down to 20 px:
+     what matters sits inside the circle, and is bold. -->
 <meta charset="utf-8">
-<meta name="viewport" content="width=512">
 <style>
-  @font-face { font-family: "Russo One"; src: url("../../web/fonts/russo-one-latin-400-normal.woff2") format("woff2"); }
-  @font-face { font-family: "Silkscreen"; font-weight: 700; src: url("../../web/fonts/silkscreen-latin-700-normal.woff2") format("woff2"); }
-  html, body { margin: 0; background: #000; }
-  svg { display: block; width: 512px; height: 512px; }
-  svg:not(.on):not(#defs) { display: none; }
+  @font-face { font-family: "Russo One"; src: url("/web/fonts/russo-one-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "PixelSlant"; font-weight: 700; src: url("/web/fonts/pixel-700-slant.woff2") format("woff2"); }
 </style>
-
-<svg id="defs" width="0" height="0" style="position:absolute">
-  <defs>
-    <radialGradient id="bg" cx="50%" cy="44%" r="62%">
-      <stop offset="0" stop-color="#2048d0" /><stop offset=".42" stop-color="#0a2088" /><stop offset=".78" stop-color="#040c44" /><stop offset="1" stop-color="#01031a" />
-    </radialGradient>
-    <linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" /><stop offset=".44" stop-color="#d6e4ff" /><stop offset=".5" stop-color="#4a68c8" />
-      <stop offset=".58" stop-color="#9fb8ff" /><stop offset="1" stop-color="#f4f8ff" />
-    </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff6b0" /><stop offset=".45" stop-color="#ffd800" /><stop offset="1" stop-color="#e88800" />
-    </linearGradient>
-    <linearGradient id="swoosh" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#ffd800" stop-opacity="0" /><stop offset=".25" stop-color="#ffd800" /><stop offset=".8" stop-color="#ffb000" /><stop offset="1" stop-color="#ff9c00" stop-opacity="0" />
-    </linearGradient>
-  </defs>
-</svg>
-
-<svg id="server" viewBox="0 0 512 512"></svg>
-<svg id="bot" viewBox="0 0 512 512"></svg>
-
 <script>
-const NS = 'http://www.w3.org/2000/svg';
-const add = (parent, tag, attrs, text) => {
-  const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  if (text) e.textContent = text;
-  parent.append(e); return e;
+const C = 512, BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + .5) / 16);
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const stops = (g, list) => { for (const [o, c] of list) g.addColorStop(o, c); return g; };
+const mk = (w = C, h = w) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { willReadFrequently: true }); };
+const CHROME = [[0, '#f4faff'], [.2, '#c4dcff'], [.46, '#5f8be0'], [.5, '#0c1f66'], [.56, '#23429c'], [.78, '#a9c8fa'], [1, '#f6fbff']];
+const GOLD = [[0, '#fffbd0'], [.22, '#ffe95a'], [.47, '#ffc400'], [.5, '#8a3200'], [.58, '#d86400'], [.82, '#ffb400'], [1, '#fff0a0']];
+const lin = (g, x0, y0, x1, y1, ...c) => stops(g.createLinearGradient(x0, y0, x1, y1), c.map((v, i) => (Array.isArray(v) ? v : [i / (c.length - 1), v])));
+const rad = (g, x, y, r0, r1, ...c) => stops(g.createRadialGradient(x, y, r0, x, y, r1), c.map((v, i) => (Array.isArray(v) ? v : [i / (c.length - 1), v])));
+const disc = (g, x, y, r, f) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = f; g.fill(); };
+const poly = (g, f, ...p) => { g.beginPath(); p.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b))); g.closePath(); g.fillStyle = f; g.fill(); };
+
+// ---- lettering as in the sites' logos: a dark edge, a solid side, a bright bevel, the metal
+function word(g, text, cx, Y, px, w, fill, side, { depth = 9, skew = -.2, font = '"Russo One"', edge = 16, bevel = 5.5, weight = '' } = {}) {
+  g.save(); g.font = `${weight} ${px}px ${font}`; const m = g.measureText(text), sx = w / m.width;
+  g.translate(cx - w / 2 + skew * px * .36 + 3, Y); g.transform(1, 0, skew, 1, 0, 0); g.scale(sx, 1); g.lineJoin = 'round';
+  g.strokeStyle = '#00062a'; g.lineWidth = edge; for (let i = depth; i >= 0; i--) g.strokeText(text, i * .7 / sx, i);
+  g.strokeStyle = g.fillStyle = side; g.lineWidth = bevel; for (let i = depth; i > 0; i--) { g.strokeText(text, i * .7 / sx, i); g.fillText(text, i * .7 / sx, i); }
+  g.strokeStyle = 'rgba(255,255,255,.92)'; g.lineWidth = bevel; g.strokeText(text, 0, 0);
+  g.fillStyle = lin(g, 0, -px * .72, 0, 0, ...fill); g.fillText(text, 0, 0); g.restore();
+}
+// small pixel lettering, flat gold with a dark edge
+function pixel(g, text, cx, Y, px, fill, { font = 'PixelSlant', edge = 12, space = 2 } = {}) {
+  g.save(); g.font = `700 ${px}px ${font}`; g.letterSpacing = space + 'px'; g.textAlign = 'center'; g.lineJoin = 'miter';
+  g.strokeStyle = '#00062a'; g.lineWidth = edge; g.strokeText(text, cx, Y); g.fillStyle = '#7a2c00'; g.fillText(text, cx + 3, Y + 4); g.fillStyle = fill; g.fillText(text, cx, Y); g.restore();
+}
+// ---- the page's backdrop: rings round a glow, two of them in segments, in few shades with a dither
+const RAMPS = {
+  blue: ['#000418', '#010a30', '#03124e', '#05196e', '#08218e', '#0c2cac', '#1438c4', '#1e48d8', '#3060e8', '#4c7cf4'],
+  night: ['#00020e', '#01061e', '#020b34', '#04124c', '#071a66', '#0b2480', '#12309c', '#1c42b8', '#2c58d4'],
 };
-// the dial both share: background, a rim, and rev-counter ticks in the games' colours
-// (amber NFS II, gold NFS III, aqua NFS4) running into a red line
-function dial(svg) {
-  add(svg, 'rect', { width: 512, height: 512, fill: 'url(#bg)' });
-  add(svg, 'circle', { cx: 256, cy: 256, r: 236, fill: 'none', stroke: '#5a7ee8', 'stroke-width': 6, opacity: .55 });
-  add(svg, 'circle', { cx: 256, cy: 256, r: 226, fill: 'none', stroke: '#000418', 'stroke-width': 4, opacity: .7 });
-  const colors = ['#e8a032', '#e8a032', '#e8a032', '#e8a032', '#ffd800', '#ffd800', '#ffd800', '#ffd800', '#3ef2d0', '#3ef2d0', '#3ef2d0', '#3ef2d0', '#ff4a3d', '#ff4a3d', '#ff4a3d'];
-  const from = 145, to = 395, n = colors.length;
-  for (let i = 0; i < n; i++) {
-    const a = (from + (to - from) * i / (n - 1)) * Math.PI / 180;
-    const big = i % 2 === 0, r1 = 208, r2 = big ? 176 : 188;
-    add(svg, 'line', { x1: 256 + r1 * Math.cos(a), y1: 256 + r1 * Math.sin(a), x2: 256 + r2 * Math.cos(a), y2: 256 + r2 * Math.sin(a),
-      stroke: colors[i], 'stroke-width': big ? 16 : 10, 'stroke-linecap': 'square' });
+function backdrop(g, ramp = 'blue', cx = 256, cy = 256, k = 1) {
+  const n = 256, s = mk(n), im = s.createImageData(n, n), d = im.data, R = RAMPS[ramp].map(hex), L = [];
+  for (let i = 0; i < R.length - 1; i++) for (let j = 0; j < 3; j++) L.push(R[i].map((v, c) => v + (R[i + 1][c] - v) * j / 3)); L.push(R.at(-1));
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const dx = (x * 2 - cx) / 330, dy = (y * 2 - cy) / 330, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx), w = (v) => (v % 1 + 1) % 1;
+    let v = (Math.max(0, 1 - r / 1.15) ** 1.4 * .8 + .1) * k;
+    if (r > .8 && r < .96) v += w((a + .3) / (Math.PI / 4)) < .4 ? .15 : .03;
+    const q = L[Math.max(0, Math.min(L.length - 1, Math.floor(v * (L.length - 1) + BAYER[(y & 3) * 4 + (x & 3)] - .5)))], o = (y * n + x) * 4;
+    d[o] = q[0]; d[o + 1] = q[1]; d[o + 2] = q[2]; d[o + 3] = 255;
   }
+  s.putImageData(im, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(s.canvas, 0, 0, C, C);
 }
-
-function server(svg) {
-  dial(svg);
-  // gold swoosh, as under the NFS III logo
-  add(svg, 'path', { d: 'M 70 330 Q 256 268 450 300 Q 256 290 70 342 Z', fill: 'url(#swoosh)' });
-  const g = add(svg, 'g', { transform: 'translate(256 262) skewX(-12)' });
-  add(g, 'text', { x: 6, y: 8, 'text-anchor': 'middle', 'font-family': 'Russo One', 'font-size': 150, fill: '#000418', opacity: .8 }, 'NFS');
-  add(g, 'text', { x: 0, y: 0, 'text-anchor': 'middle', 'font-family': 'Russo One', 'font-size': 150, fill: 'url(#chrome)',
-    stroke: '#000418', 'stroke-width': 8, 'paint-order': 'stroke', 'stroke-linejoin': 'round' }, 'NFS');
-  add(svg, 'text', { x: 256, y: 384, 'text-anchor': 'middle', 'font-family': 'Silkscreen', 'font-weight': 700, 'font-size': 40, 'letter-spacing': 2,
-    fill: 'url(#gold)', stroke: '#2a1000', 'stroke-width': 8, 'paint-order': 'stroke' }, 'CLASSICS');
+// a chrome ring (or gold), r outside, t wide
+const RIM = [[0, '#ffffff'], [.18, '#b9d2fb'], [.4, '#16307c'], [.52, '#5f8ae0'], [.68, '#e2eeff'], [.84, '#8fb2f2'], [1, '#26459c']];
+function ring(g, x, y, r, t, metal = RIM) {
+  disc(g, x, y, r + 5, '#00062a'); disc(g, x, y, r, lin(g, x - r, y - r, x + r, y + r, ...metal));
+  disc(g, x, y, r - t * .62, lin(g, x + r, y + r, x - r, y - r, ...metal)); disc(g, x, y, r - t, '#00062a');
 }
-
-function bot(svg) {
-  dial(svg);
-  // a chequered flag and a wrench, crossed
-  const pair = add(svg, 'g', { transform: 'translate(256 256) scale(.78) translate(-256 -270)' });
-  const flag = add(pair, 'g', { transform: 'translate(256 270) rotate(-36)' });
-  add(flag, 'rect', { x: -9, y: -175, width: 18, height: 330, rx: 6, fill: '#d6e4ff', stroke: '#000418', 'stroke-width': 6 });
-  const cloth = add(flag, 'g', { transform: 'translate(-170 -172)' });
-  add(cloth, 'rect', { x: -4, y: -4, width: 168, height: 128, fill: '#000418' });
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++)
-    add(cloth, 'rect', { x: c * 32, y: r * 30, width: 32, height: 30, fill: (r + c) % 2 ? '#0a1440' : '#f4f8ff' });
-  const w = add(pair, 'g', { transform: 'translate(256 286) rotate(36)' });
-  // handle and round head, with the open jaw cut out by a mask
-  const m = add(w, 'mask', { id: 'jaw', maskUnits: 'userSpaceOnUse', x: -200, y: -300, width: 400, height: 600 });
-  add(m, 'rect', { x: -200, y: -300, width: 400, height: 600, fill: '#fff' });
-  add(m, 'path', { d: 'M -24 -230 L 24 -230 L 24 -150 Q 0 -128 -24 -150 Z', fill: '#000' });
-  const wrench = 'M -24 -96 L -24 140 Q -24 166 0 166 Q 24 166 24 140 L 24 -96 A 72 72 0 1 0 -24 -96 Z';
-  const body = add(w, 'g', { mask: 'url(#jaw)' });
-  add(body, 'path', { d: wrench, fill: '#2a1000', stroke: '#2a1000', 'stroke-width': 20, 'stroke-linejoin': 'round' });
-  add(body, 'path', { d: wrench, fill: 'url(#gold)' });
-  add(w, 'circle', { cx: 0, cy: 128, r: 10, fill: '#2a1000' });
+// ---- pixel scenes with light added up in floats, like the pages' front pictures
+class Scene {
+  constructor(n) { this.n = n; this.b = new Float32Array(n * n * 3); this.hy = 0; let s = 7; this.rnd = () => (s = (s * 16807) % 2147483647) / 2147483647; }
+  set(x, y, r, g, b) { if (x >= 0 && y >= 0 && x < this.n && y < this.n) { const o = ((y | 0) * this.n + (x | 0)) * 3; this.b[o] = r; this.b[o + 1] = g; this.b[o + 2] = b; } }
+  each(f) { for (let j = 0; j < this.n; j++) for (let i = 0; i < this.n; i++) { const c = f(i, j); if (c) this.set(i, j, ...c); } }
+  glow(cx, cy, R, r, g, b, sq = 1, top = 0) { const n = this.n; for (let j = Math.max(top, cy - R * sq | 0); j <= Math.min(n - 1, cy + R * sq); j++) for (let i = Math.max(0, cx - R | 0); i <= Math.min(n - 1, cx + R); i++) {
+    const q = 1 - Math.hypot(i - cx, (j - cy) / sq) / R; if (q <= 0) continue; const f = q * q * q, o = (j * n + i) * 3; this.b[o] += r * f; this.b[o + 1] += g * f; this.b[o + 2] += b * f; } }
+  box(X, Y, w, h, r, g, b) { for (let j = Y | 0; j < Y + h; j++) for (let i = X | 0; i < X + w; i++) this.set(i, j, r, g, b); }
+  sprite(c, X, Y, pow = 1.2, k = .8) { const d = c.getImageData(0, 0, c.canvas.width, c.canvas.height).data, w = c.canvas.width; for (let q = 0; q < d.length; q += 4) if (d[q + 3] > 90) this.set(X + (q / 4) % w, Y + Math.floor(q / 4 / w), ...[0, 1, 2].map((i) => (d[q + i] / 255) ** pow * k)); }
+  canvas(N = 13) { const s = mk(this.n), im = s.createImageData(this.n, this.n); for (let j = 0, o = 0, k = 0; j < this.n; j++) for (let i = 0; i < this.n; i++, o += 3, k += 4) { const b = BAYER[(j & 3) * 4 + (i & 3)];
+    for (let c = 0; c < 3; c++) im.data[k + c] = Math.max(0, Math.min(N, Math.floor(Math.min(1, this.b[o + c]) * N + b))) * 255 / N; im.data[k + 3] = 255; } s.putImageData(im, 0, 0); return s.canvas; }
 }
+const paint = (g, s, x = 0, y = 0, w = C) => { g.imageSmoothingEnabled = false; g.drawImage(s.canvas(), x, y, w, w); };
 
-const which = new URLSearchParams(location.search).get('icon') || 'server';
-server(document.getElementById('server'));
-bot(document.getElementById('bot'));
-document.getElementById(which).classList.add('on');
-document.fonts.ready.then(() => { document.title = 'ready'; });
+// ---- the server's logo
+const DRAW = {
+  // a rev counter in the four games' colours: amber, blue, aqua, red
+  server(g) { backdrop(g, 'night', 256, 256, 1.1); const x = 256, y = 256; ring(g, x, y, 240, 28); disc(g, x, y, 211, rad(g, x, y, 20, 211, '#17399c', [.55, '#081a5c'], '#01051e'));
+    const col = [['#ffcf6a', '#d8780a'], ['#ffcf6a', '#d8780a'], ['#ffcf6a', '#d8780a'], ['#8fc0ff', '#2a62f0'], ['#8fc0ff', '#2a62f0'], ['#8fc0ff', '#2a62f0'], ['#a8ffe8', '#1cc8a6'], ['#a8ffe8', '#1cc8a6'], ['#a8ffe8', '#1cc8a6'], ['#ff9a80', '#ee1c10'], ['#ff9a80', '#ee1c10'], ['#ff9a80', '#ee1c10']], a0 = Math.PI * 1.045, a1 = Math.PI * 1.955;
+    for (let i = 0; i < 12; i++) { const a = a0 + (a1 - a0) * (i + .06) / 12, b = a0 + (a1 - a0) * (i + .86) / 12; g.beginPath(); g.arc(x, y, 200, a, b); g.arc(x, y, 138, b, a, true); g.closePath(); g.shadowColor = col[i][1]; g.shadowBlur = 26; g.fillStyle = rad(g, x, y, 138, 200, col[i][1], [.6, col[i][1]], [.86, col[i][0]], col[i][0]); g.fill(); g.shadowBlur = 0; }
+    word(g, 'NFS', 256, 346, 172, 362, CHROME, '#0a1c6c', { depth: 14, edge: 28, bevel: 8 }); pixel(g, 'CLASSICS', 254, 408, 40, '#ffd800', { edge: 10 }); },
+  // ---- Pit Crew's avatar
+  // a robot mechanic with LED eyes, a crew cap and a headset
+  bot(g) { backdrop(g, 'blue', 256, 250); g.lineJoin = 'round'; const rr = (x, y, w, h, r, f, e = 20) => { g.beginPath(); g.roundRect(x, y, w, h, r); if (e) { g.strokeStyle = '#00062a'; g.lineWidth = e; g.stroke(); } g.fillStyle = f; g.fill(); };
+    rr(178, 420, 156, 110, 20, lin(g, 178, 0, 334, 0, ...RIM)); rr(110, 452, 292, 90, 40, lin(g, 0, 452, 0, 520, '#2c62f0', '#0a2088'));
+    rr(96, 176, 320, 256, 62, lin(g, 96, 176, 416, 432, '#ffffff', [.25, '#cfe0ff'], [.6, '#7f9fe6'], '#2c4694')); g.beginPath(); g.roundRect(104, 184, 304, 240, 56); g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 6; g.stroke();
+    rr(134, 236, 244, 136, 34, '#02040f', 14); const s = new Scene(256); s.each((i, j) => [.01, .02 + (j % 3 === 0 ? .02 : 0), .07]); s.glow(98, 150, 40, .1, .8, .7); s.glow(158, 150, 40, .1, .8, .7);
+    const eye = (X) => { for (let i = 0; i < 6; i++) for (let j = 0; j < 7; j++) { if ((j === 0 || j === 6) && (i === 0 || i === 5)) continue; s.box(X + i * 5, 131 + j * 5, 4, 4, .55, 1, .92); } for (const [a, b] of [[1, 1], [2, 1], [1, 2]]) s.box(X + a * 5, 131 + b * 5, 4, 4, 1, 1, 1); }; eye(83); eye(143);
+    for (let i = 0; i < 6; i++) s.box(113 + i * 5, 171 + (i === 0 || i === 5 ? -5 : 0), 4, 4, .3, .95, .82); g.save(); g.beginPath(); g.roundRect(134, 236, 244, 136, 34); g.clip(); paint(g, s); poly(g, 'rgba(255,255,255,.1)', [150, 230], [214, 230], [150, 380], [100, 380]); g.restore();
+    // the cap: gold, a dark peak, a chequered band
+    g.beginPath(); g.moveTo(92, 200); g.bezierCurveTo(90, 92, 170, 52, 256, 52); g.bezierCurveTo(342, 52, 422, 92, 420, 200); g.closePath(); g.strokeStyle = '#00062a'; g.lineWidth = 22; g.stroke(); g.fillStyle = lin(g, 0, 52, 0, 200, '#fff3a0', [.35, '#ffd800'], '#e07c00'); g.fill();
+    g.save(); g.clip(); for (let i = 0; i < 14; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#0a1238' : '#f2f6ff'; g.fillRect(74 + i * 26, 148 + j * 24, 26, 24); } g.strokeStyle = 'rgba(122,44,0,.55)'; g.lineWidth = 5; for (const k of [46, 0, -46]) { g.beginPath(); g.moveTo(256, 50); g.quadraticCurveTo(256 + k * 1.7, 90, 256 + k * 2.2, 148); g.stroke(); } g.restore();
+    g.beginPath(); g.moveTo(78, 196); g.quadraticCurveTo(256, 168, 434, 196); g.quadraticCurveTo(440, 224, 414, 226); g.quadraticCurveTo(256, 200, 98, 226); g.quadraticCurveTo(72, 224, 78, 196); g.closePath(); g.strokeStyle = '#00062a'; g.lineWidth = 16; g.stroke(); g.fillStyle = lin(g, 0, 180, 0, 226, '#3c74ff', '#0a2088'); g.fill();
+    for (const d of [-1, 1]) { const x = 256 + d * 172; rr(x - 26, 246, 52, 112, 22, lin(g, 0, 246, 0, 358, '#ff8a70', '#e01c10', '#6a0406'), 18); rr(x - 12, 262, 10, 50, 5, 'rgba(255,255,255,.55)', 0); }
+    g.beginPath(); g.moveTo(84, 352); g.quadraticCurveTo(96, 414, 178, 408); g.strokeStyle = '#00062a'; g.lineWidth = 22; g.stroke(); g.strokeStyle = '#c8d8ff'; g.lineWidth = 9; g.stroke(); rr(168, 392, 46, 28, 14, '#ffd800', 12); },
+};
+function finish(g, N = 15) { const im = g.getImageData(0, 0, C, C), d = im.data; for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) { const o = (y * C + x) * 4, b = BAYER[(y & 3) * 4 + (x & 3)]; for (let c = 0; c < 3; c++) d[o + c] = Math.min(N, Math.floor(d[o + c] / 255 * N + b)) * 255 / N; } g.putImageData(im, 0, 0); }
+window.draw = async (name) => { await Promise.all(['20px "Russo One"', '700 20px PixelSlant'].map((f) => document.fonts.load(f))); const g = mk(); DRAW[name](g); finish(g); const o = mk(1024); o.imageSmoothingEnabled = false; o.drawImage(g.canvas, 0, 0, 1024, 1024); return o.canvas.toDataURL('image/png'); };
 </script>
