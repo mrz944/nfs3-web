@@ -3,6 +3,10 @@
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
     { "date": "2026-12-28", "items": [
+      ["new", "More police online: Hot Pursuit now has up to 6 police cars however many players race. Until now 7 players got one police car and 8 got none. Traffic can be up to 7 cars, 4 in Hot Pursuit, and a race can have 16 cars in all."],
+      ["new", "Online rules, a new box in the room settings: the number of police and traffic cars, ghost players (you see through the other players' cars and drive through them, off by default), and whether AT+, speedrun tuning and instant steering are allowed."],
+      ["new", "Speedrun tuning now works in online races too, in rooms that allow it (they do unless the owner changes it) and with Smooth online on. Until now it did nothing online."],
+      ["new", "Lap Records: switch between all cars, Class A, Class B and Class C, on the Stock, Open and Cheats & Mods boards."],
       ["new", "Smooth online. A bad connection no longer freezes your race: your game keeps going and the other cars catch up smoothly. It's on by default, and the room's owner can turn it off in the race settings."],
       ["new", "If your browser shows only 30 frames per second, a line in the race now tells you, and what helps. It is usually a battery saver: Energy Saver in the browser, or Low Power Mode in the system. Reload the page to get it."],
       ["improved", "Online races with Smooth online on: when a player drops out, their car turns see-through and you drive straight through it instead of crashing into it. It turns solid again if they come back."],
