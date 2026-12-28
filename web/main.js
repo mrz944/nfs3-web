@@ -561,11 +561,12 @@ function setupSettings() {
 const iniSet = (t, key, val) => (new RegExp(`^${key}\\s*=.*$`, 'mi').test(t) ? t.replace(new RegExp(`^${key}\\s*=.*$`, 'mi'), `${key}=${val}`) : t);
 const patchIni = (t, movies = false) => iniSet(iniSet(t, 'ThrashDriver', 'glide3x'), 'NoMovies', movies ? '0' : '1');
 async function ensureIni() {
+  const movies = settings.movies && !autoPlan;                         // not when a room starts the race: everyone in it would wait for the intro
   try {
     const d = await gameDir();
     const fh = await d.getFileHandle('nfs3.ini');
-    const t = await (await fh.getFile()).text(), u = patchIni(t, settings.movies);
-    if (u !== t) { const w = await openWritable(fh); await w.write(u); await w.close(); log(`nfs3.ini: ThrashDriver=glide3x, NoMovies=${settings.movies ? 0 : 1}`); }
+    const t = await (await fh.getFile()).text(), u = patchIni(t, movies);
+    if (u !== t) { const w = await openWritable(fh); await w.write(u); await w.close(); log(`nfs3.ini: ThrashDriver=glide3x, NoMovies=${movies ? 0 : 1}`); }
   } catch (e) { log('nfs3.ini not patched:', e.message); }
 }
 
