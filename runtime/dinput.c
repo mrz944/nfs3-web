@@ -176,6 +176,28 @@ static uint32_t d_GetProperty(CPU *c, const uint32_t *a) {
     if (A(1) == 5 && d->kind == DEV_JOY) { WR32(h + 16, d->dead); return DI_OK; }
     return DIERR_GENERIC;
 }
+/* The game's Controllers screen waits, without an end, until no controller button is down: when it
+ * opens (0x43d650) and after each control picked (0x43be40). A gear stick left in gear or a stuck
+ * button hung the game there. So for that screen only: a button still down after a second of such a
+ * wait doesn't count until it is let go, nor do those down when picking a control starts (0x43d920),
+ * or the game would take one of them at once. In a race every button counts. */
+static __thread uint32_t read_from;            /* the return address of the game's read (0x4358f0) */
+int pad_read(CPU *c) { read_from = RD32(c->r[ESP]); return 0; }
+static uint32_t buttons_for(int k, uint32_t down) {
+    static struct { uint32_t since, last, ignore; } w[NPADS];
+    uint32_t from = read_from, t = now_ms();
+    if (from != 0x43d675u && from != 0x43bed1u && from != 0x43d955u && from != 0x43be83u) return down;
+    uint32_t was = w[k].ignore;
+    w[k].ignore &= down;
+    if (from == 0x43d955u) w[k].ignore |= down;
+    else if (from != 0x43be83u) {
+        if (t - w[k].last > 300) w[k].since = t;       /* a new wait */
+        w[k].last = t;
+        if (t - w[k].since > 1000) w[k].ignore |= down;
+    }
+    if (w[k].ignore & ~was) rt_log("controller %d: button(s) %#x stay down: the Controllers screen goes on without them", k + 1, w[k].ignore);
+    return down & ~w[k].ignore;
+}
 static uint32_t d_GetDeviceState(CPU *c, const uint32_t *a) {
     Dev *d = dev_of(A(0)); uint32_t n = A(1), p = A(2);
     if (!d->acquired) return 0x8007000Cu;                /* DIERR_NOTACQUIRED */
@@ -192,7 +214,8 @@ static uint32_t d_GetDeviceState(CPU *c, const uint32_t *a) {
             WR32(p + 4 * (uint32_t)i, (uint32_t)(int32_t)lround(lo + (v + 1) * 0.5 * (hi - lo)));
         }
         for (uint32_t i = 0; i < 4 && 32 + 4 * i + 4 <= n; i++) WR32(p + 32 + 4 * i, i == 0 && s->connected && s->pov >= 0 ? (uint32_t)s->pov : 0xFFFFFFFFu);
-        for (uint32_t i = 0; i < 32 && 48 + i < n; i++) WR8(p + 48 + i, s->connected && (s->buttons >> i & 1) ? 0x80 : 0);
+        uint32_t down = buttons_for(d->pad, s->connected ? s->buttons : 0);
+        for (uint32_t i = 0; i < 32 && 48 + i < n; i++) WR8(p + 48 + i, down >> i & 1 ? 0x80 : 0);
     } else if (d->kind == DEV_MOUSE) {                   /* DIMOUSESTATE(2): lX lY lZ buttons[4|8] */
         if (n >= 12) { WR32(p, (uint32_t)d->dx); WR32(p + 4, (uint32_t)d->dy); WR32(p + 8, (uint32_t)d->dz); }
         for (uint32_t i = 0; i < 8 && 12 + i < n; i++) WR8(p + 12 + i, d->btn[i]);

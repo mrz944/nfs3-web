@@ -54,6 +54,7 @@ FENCE_BEFORE = {
 HOOK_ENTRY = {
     "nfs3": {
         0x4A90A0: "game_auto_gearbox",   # the automatic gearbox (runtime/game.c)
+        0x4358F0: "pad_read",            # a controller is read: from which place? (runtime/dinput.c)
         0x472298: "game_default_cameras",  # the factory camera settings (runtime/game.c)
         0x473B70: "auto_grid",           # the race's car slots are filled: more police and traffic online (runtime/autopilot.c)
         0x4C67A0: "net_take_controls",   # a step's controls: online, this player's newest (runtime/net.c)

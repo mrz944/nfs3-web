@@ -130,7 +130,7 @@ static void *script_main(void *p) {
         k++;
         uint32_t hold = 120;
         char *plus = strchr(k, '+'); if (plus) { *plus = 0; hold = (uint32_t)atoi(plus + 1); }
-        if (!strncasecmp(k, "JOY@", 4) || !strncasecmp(k, "JOYB@", 5) || !strncasecmp(k, "JOYP@", 5)) {   /* controller 1: JOY@axis;value, JOYB@button+ms, JOYP@hat_degrees+ms */
+        if (!strncasecmp(k, "JOY@", 4) || !strncasecmp(k, "JOYB@", 5) || !strncasecmp(k, "JOYP@", 5)) {   /* controller 1: JOY@axis;value, JOYB@button+ms (+0: stays down), JOYP@hat_degrees+ms */
             typedef struct { uint32_t seq, connected, wheel; float axes[8]; uint32_t buttons; int32_t pov; char name[64]; } Pad;
             extern void *dinput_pads(void); Pad *pd = dinput_pads();
             sleep_until_ms(t);
@@ -146,7 +146,7 @@ static void *script_main(void *p) {
             } else {
                 int bt = atoi(k + 5); if (bt < 0 || bt > 31) continue;
                 rt_log("input: controller button %d (t=%llums)", bt, (unsigned long long)t);
-                pd->buttons |= 1u << bt; usleep(hold * 1000); pd->buttons &= ~(1u << bt);
+                pd->buttons |= 1u << bt; if (hold) { usleep(hold * 1000); pd->buttons &= ~(1u << bt); }
             }
             continue;
         }
