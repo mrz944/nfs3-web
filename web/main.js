@@ -640,7 +640,11 @@ const CODE_TO_KEY = {
 };
 for (let i = 1; i <= 12; i++) CODE_TO_KEY['F' + i] = 'F' + i;
 for (let c = 65; c <= 90; c++) CODE_TO_KEY['Key' + String.fromCharCode(c)] = String.fromCharCode(c);
-for (let d = 0; d <= 9; d++) CODE_TO_KEY['Digit' + d] = String(d);
+for (let d = 0; d <= 9; d++) { CODE_TO_KEY['Digit' + d] = String(d); CODE_TO_KEY['Numpad' + d] = 'KP' + d; }
+Object.assign(CODE_TO_KEY, { Minus: 'MINUS', Equal: 'EQUALS', BracketLeft: 'LBRACKET', BracketRight: 'RBRACKET', Semicolon: 'SEMICOLON', Quote: 'QUOTE',
+  Backquote: 'BACKQUOTE', Backslash: 'BACKSLASH', Comma: 'COMMA', Period: 'PERIOD', Slash: 'SLASH',
+  NumpadMultiply: 'KPMUL', NumpadAdd: 'KPPLUS', NumpadSubtract: 'KPMINUS', NumpadDecimal: 'KPDOT', NumpadDivide: 'KPDIV' });
+const ZOOM = new Set(['Minus', 'Equal', 'NumpadAdd', 'NumpadSubtract']);     // with Ctrl or Cmd: the browser's
 
 // ------------------------------------------------------------- fullscreen
 // The whole page goes fullscreen (the game, the fps and online badges stay on top). In Chrome the
@@ -757,7 +761,7 @@ function attachInput(mod, canvas) {
   const held = new Set();
   const onKey = (down) => (ev) => {
     const idx = keyIndex[ev.code];
-    if (idx === undefined || idx < 0) return;
+    if (idx === undefined || idx < 0 || (down && (ev.ctrlKey || ev.metaKey) && ZOOM.has(ev.code))) return;
     if (parked) { if (!down && held.delete(ev.code)) push(1, idx, 0); return; }   // the room is in front: its keys aren't the game's
     ev.preventDefault();
     if (down && held.has(ev.code) && !ev.repeat) return;
