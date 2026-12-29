@@ -2,6 +2,9 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-29", "items": [
+      ["fixed", "Online races: when the race was over for you while others were still driving, the picture could stand still for up to two minutes. With Smooth online on (it is by default), you now get your results after 3 seconds at most and go back to the room. The others drive on to the finish and see your car as a ghost."]
+    ] },
     { "date": "2026-12-28", "items": [
       ["new", "More police online: Hot Pursuit now has up to 6 police cars however many players race. Until now 7 players got one police car and 8 got none. Traffic can be up to 7 cars, 4 in Hot Pursuit, and a race can have 16 cars in all."],
       ["new", "Online rules, a new box in the room settings: the number of police and traffic cars, ghost players (you see through the other players' cars and drive through them, off by default), and whether AT+, speedrun tuning and instant steering are allowed."],
