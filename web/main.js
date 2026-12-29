@@ -1068,14 +1068,49 @@ function setupTouch(mod, canvas, push, keyIndex) {
 // The game only takes the controllers it found at start, and the browser only shows one after a
 // button press: the start page asks for a press and says what it found.
 const PAD_BYTES = 116;
-const padRest = new Map();          // gamepad id -> axis values when first seen (pedal detection)
-function padList() {
+// The devices that can drive, the one that drives first: a wheel, then controllers, then what only
+// helps (pedals, a gear stick, a handbrake, a button box; a headset's buttons show up here too).
+// Those alone are no controller: the keyboard keeps driving.
+function allPads() {
   if (!settings.pads) return [];
-  let all = [];
-  try { all = [...(navigator.getGamepads?.() || [])].filter((p) => p && p.connected); } catch {}
-  return all.sort((a, b) => isWheel(b) - isWheel(a));      // a wheel is controller 1
+  try { return [...(navigator.getGamepads?.() || [])].filter((p) => p && p.connected); } catch { return []; }
 }
-const isWheel = (p) => /wheel|racing|driving force|g2[579]\b|g9[02]\b|g923|t150|t248|t300|tmx|t-gt|fanatec|thrustmaster|momo/i.test(p.id);
+function padList() {
+  const all = allPads().sort((a, b) => padRank(a) - padRank(b));
+  return all.length && padRank(all[0]) < 2 ? all : [];
+}
+const isHelper = (p) => p.mapping !== 'standard' && (p.axes.length < 2 || !p.buttons.length || (/\b(pedals?|rudder|(gear ?|multi-)?shift(er)?|gearshift|handbrake|stalk)\b/i.test(p.id) && !/wheel/i.test(p.id)));
+const isWheel = (p) => !isHelper(p) && /wheel|racing|driving force|g2[579]\b|g9[02]\b|g923|t150|t248|t300|tmx|t-gt|fanatec|thrustmaster|momo/i.test(p.id);
+// wheels whose name doesn't say so: Thrustmaster's show up as "B66E" and the like (product b65x to
+// b69x, but for the TWCS throttle), and a few makers' names. The game still gets them as before.
+const looksWheel = (p) => isWheel(p) || (!isHelper(p) && (/simagic|moza|cammus|simucube|asetek/i.test(p.id) || (/044f(?: Product: |-)b6[5-9]/i.test(p.id) && !/b687/i.test(p.id))));
+const padRank = (p) => (isHelper(p) ? 2 : looksWheel(p) ? 0 : 1);
+// Pedals are the axes that rest at an end (1 or -1). Some browsers and wheels say 0 for an axis
+// until it is first moved: on a wheel or pedals of their own, an axis that goes from 0 to near an
+// end at once is a pedal too, and that end is where it rests. (A hat does the same, but goes back
+// to 0.) Those there from the start come first, so what is found later never changes their order.
+const padRest = new Map();          // device -> { rest: per axis, late: axes found later, zero: how often one was 0 again }
+function pedalAxes(p) {             // -> [gas, brake, clutch] 0..1, and the axes that aren't pedals
+  const key = `${p.index} ${p.id}`, v = p.axes, ax = (i) => v[i] || 0, box = isHelper(p);
+  let r = padRest.get(key); if (!r) padRest.set(key, r = { rest: Array.from(v), late: new Set(), zero: [], said: '' });
+  const known = [], other = [];
+  for (let i = box ? 0 : 1; i < v.length && i < 16; i++) {
+    if (i === 9 && v.length > 9) continue;                        // the hat, on most wheels (padState)
+    if (r.late.has(i)) {
+      r.zero[i] = ax(i) === 0 ? (r.zero[i] || 0) + 1 : 0;
+      if (r.zero[i] > 20) { r.late.delete(i); r.rest[i] = NaN; }
+    } else if (r.rest[i] === 0 && Math.abs(ax(i)) > 0.5 && (box || looksWheel(p))) { r.rest[i] = Math.sign(ax(i)); r.late.add(i); }
+    if (r.late.has(i)) continue;
+    (Math.abs(r.rest[i] || 0) > 0.9 ? known : other).push(i);
+  }
+  const at = known.concat([...r.late].sort((a, b) => a - b));
+  if ((box || looksWheel(p)) && at.length && at.join() !== r.said) {
+    r.said = at.join();
+    log(`controller: ${padName(p)}: gas is axis ${at[0]}, brake ${at[1] ?? 'none'}, clutch ${at[2] ?? 'none'} (axes at rest ${r.rest.map((x) => +(+x).toFixed(2)).join(' ')})`);
+  }
+  const pedal = (i) => (i === undefined ? 0 : Math.max(0, Math.min(1, (r.rest[i] - ax(i)) * Math.sign(r.rest[i]) / 2)));
+  return { pedals: [pedal(at[0]), pedal(at[1]), pedal(at[2])], other };
+}
 const padName = (p) => p.id.replace(/\(.*?\)/g, '').replace(/standard gamepad/i, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Controller';
 // Y, for the game's own setup (gas = Y up, brake = Y down): the pedals while either is pressed,
 // the brake over the gas (so braking works with the gas held), else the stick, whose up/down a
@@ -1094,24 +1129,25 @@ function padState(p) {
     pov = hat(bv(12) > 0.5, bv(15) > 0.5, bv(13) > 0.5, bv(14) > 0.5);
     return { wheel: false, axes, buttons, pov };
   }
-  if (!padRest.has(p.id)) padRest.set(p.id, Array.from(p.axes));
-  const rest = padRest.get(p.id), pedals = [], other = [];
-  for (let i = 1; i < p.axes.length && i < 16; i++) {
-    if (i === 9 && p.axes.length > 9) continue;                   // the hat, on most wheels (below)
-    (Math.abs(rest[i] || 0) > 0.9 ? pedals : other).push(i);
-  }
-  const pedal = (i) => (i === undefined ? 0 : Math.max(0, Math.min(1, (rest[i] - ax(i)) * Math.sign(rest[i]) / 2)));
+  const { pedals, other } = pedalAxes(p);
   axes[0] = ax(0);
-  axes[1] = pedalY(pedal(pedals[0]), pedal(pedals[1]));
-  axes[2] = pedal(pedals[0]); axes[5] = pedal(pedals[1]);
+  axes[1] = pedalY(pedals[0], pedals[1]);
+  axes[2] = pedals[0]; axes[5] = pedals[1];
   axes[3] = other[0] !== undefined ? ax(other[0]) : 0; axes[4] = other[1] !== undefined ? ax(other[1]) : 0;
-  axes[6] = pedal(pedals[2]); axes[7] = other[2] !== undefined ? ax(other[2]) : 0;
+  axes[6] = pedals[2]; axes[7] = other[2] !== undefined ? ax(other[2]) : 0;
   for (let i = 0; i < 32 && i < p.buttons.length; i++) if (bv(i) > 0.5) buttons |= 1 << i;
   if (p.axes.length > 9 && ax(9) >= -1.01 && ax(9) <= 1.01) pov = Math.round((ax(9) + 1) / 2 * 7) * 4500;   // -1 up .. 1 up-left, ~1.29 centred
   return { wheel: isWheel(p), axes, buttons, pov };
 }
 let padSeq = 0;
 const padPrev = { start: false, arrows: [false, false, false, false] };
+// pedals plugged in on their own: they work as controller 1's
+function addPedals(s) {
+  const box = allPads().find((p) => isHelper(p) && p.axes.length >= 2 && (!p.buttons.length || /pedal/i.test(p.id))); if (!box) return;
+  const [gas, brake, clutch] = pedalAxes(box).pedals, a = s.axes;
+  a[2] = Math.max(a[2], gas); a[5] = Math.max(a[5], brake); a[6] = Math.max(a[6], clutch);
+  if (gas > 0.05 || brake > 0.05) a[1] = pedalY(a[2], a[5]);
+}
 const touchState = () => {
   const axes = new Float32Array(8);
   axes[0] = touchPad.x; axes[1] = pedalY(touchPad.gas, touchPad.brake); axes[2] = touchPad.gas; axes[5] = touchPad.brake;
@@ -1126,6 +1162,7 @@ function writePads(mod, key) {
     dv.setUint32(o, padSeq, true);
     if (!p && !touch) { dv.setUint32(o + 4, 0, true); continue; }
     const s = touch ? touchState() : padState(p);
+    if (k === 0 && !touch) addPedals(s);
     dv.setUint32(o + 4, 1, true); dv.setUint32(o + 8, s.wheel ? 1 : 0, true);
     for (let i = 0; i < 8; i++) dv.setFloat32(o + 12 + 4 * i, s.axes[i], true);
     dv.setUint32(o + 44, s.buttons >>> 0, true); dv.setInt32(o + 48, s.pov, true);
