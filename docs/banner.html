@@ -1,0 +1,126 @@
+<!doctype html>
+<!-- The README's banner: the start page's logo over its night pursuit (own artwork; the drawing code is web/index.html's).
+     docs/banner.mjs photographs one loop of it, frame by frame, into docs/screenshots/banner.webp. -->
+<meta charset="utf-8">
+<style>@font-face { font-family: "Russo One"; src: url("/web/fonts/russo-one-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "PixelSlant"; font-weight: 700; src: url("/web/fonts/pixel-700-slant.woff2") format("woff2"); } body { margin: 0; background: #000; }</style>
+<canvas id="out" width="1280" height="420"></canvas>
+<script>
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + .5) / 16);
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const RAMP = ['#000418', '#010a30', '#03124e', '#05196e', '#08218e', '#0c2cac', '#1438c4', '#1e48d8', '#3060e8', '#4c7cf4', '#7aa4ff', '#b0ccff'].map(hex);
+  const CHROME = [[0, '#f4faff'], [.2, '#c4dcff'], [.46, '#5f8be0'], [.5, '#0c1f66'], [.56, '#23429c'], [.78, '#a9c8fa'], [1, '#f6fbff']];
+  const GOLD = [[0, '#fffbd0'], [.22, '#ffe95a'], [.47, '#ffc400'], [.5, '#8a3200'], [.58, '#d86400'], [.82, '#ffb400'], [1, '#fff0a0']];
+  const stops = (g, list) => { for (const [o, c] of list) g.addColorStop(o, c); return g; };
+  function word(text, X, Y, px, w, fill, depth, side) {                         // stretched to w: a dark edge, a solid side, a bright bevel, the metal
+    L.save(); L.font = `${px}px "Russo One", "Arial Black", Impact, sans-serif`; const sx = w / L.measureText(text).width;
+    L.translate(X, Y); L.transform(1, 0, -.2, 1, 0, 0); L.scale(sx, 1); L.lineJoin = 'round';
+    L.strokeStyle = '#00062a'; L.lineWidth = 7; for (let i = depth; i >= 0; i--) L.strokeText(text, i * .8 / sx, i);
+    L.strokeStyle = L.fillStyle = side; L.lineWidth = 2.4; for (let i = depth; i > 0; i--) { L.strokeText(text, i * .8 / sx, i); L.fillText(text, i * .8 / sx, i); }
+    L.strokeStyle = 'rgba(255, 255, 255, .9)'; L.lineWidth = 2.6; L.strokeText(text, 0, 0);
+    L.fillStyle = stops(L.createLinearGradient(0, -px * .72, 0, 0), fill); L.fillText(text, 0, 0); L.restore();
+  }
+  function orb(ox, oy, r) {
+    const disc = (rr, c) => { L.beginPath(); L.arc(ox, oy, rr, 0, 7); L.fillStyle = c; L.fill(); };
+    disc(r + 3, '#00062a');
+    disc(r, stops(L.createLinearGradient(ox - r, oy - r, ox + r, oy + r), [[0, '#ffffff'], [.25, '#9fc0f4'], [.45, '#1a3488'], [.6, '#6c94e4'], [.8, '#eef6ff'], [1, '#3a5cb8']]));
+    disc(r * .87, '#00062a');
+    disc(r * .84, stops(L.createRadialGradient(ox, oy + r * .75, r * .05, ox, oy, r * .85), [[0, '#7fd0ff'], [.3, '#2f78ff'], [.65, '#0d34b8'], [1, '#030f56']]));
+    L.save(); L.beginPath(); L.arc(ox, oy, r * .84, 0, 7); L.clip();
+    L.strokeStyle = 'rgba(150, 200, 255, .24)'; L.lineWidth = 1;
+    for (const f of [.25, .55, .84]) { L.beginPath(); L.ellipse(ox, oy, r * .84 * f, r * .84, 0, 0, 7); L.stroke(); }
+    for (const f of [-.5, 0, .5]) { L.beginPath(); L.moveTo(ox - r, oy + r * .84 * f); L.lineTo(ox + r, oy + r * .84 * f); L.stroke(); }
+    L.fillStyle = stops(L.createLinearGradient(0, oy - r * .8, 0, oy), [[0, 'rgba(190, 220, 255, .7)'], [1, 'rgba(120, 170, 255, .03)']]);
+    L.beginPath(); L.ellipse(ox, oy - r * .4, r * .64, r * .4, 0, 0, 7); L.fill(); L.restore();
+  }
+  let PW = 0, PH = 0, base, buf, pimg, hy, vx, stars, near, far;
+  function car(w) {                                                             // a police car's front, once per size
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = w; c.height = Math.round(w * .5); g.scale(w / 100, w / 100);
+    const poly = (f, ...p) => { g.beginPath(); p.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b))); g.fillStyle = f; g.fill(); };
+    const lin = (y0, y1, a, b) => stops(g.createLinearGradient(0, y0, 0, y1), [[0, a], [1, b]]);
+    poly('#01030c', [9, 34], [24, 34], [24, 49], [10, 49]); poly('#01030c', [76, 34], [91, 34], [90, 49], [76, 49]);                      // tyres
+    poly(lin(8, 22, '#1b2c66', '#0a1236'), [31, 8], [69, 8], [80, 23], [20, 23]); poly(lin(10, 22, '#050a22', '#1c3474'), [34, 10], [66, 10], [75, 22], [25, 22]);   // cabin
+    poly('#33498e', [15, 17], [21, 17], [22, 21], [15, 21]); poly('#33498e', [85, 17], [79, 17], [78, 21], [85, 21]);                      // mirrors
+    poly(lin(21, 32, '#8fa6e6', '#3d539c'), [20, 21], [80, 21], [92, 29], [94, 33], [6, 33], [8, 29]); poly('#c3d0f6', [33, 22], [67, 22], [68, 23], [32, 23]);        // bonnet
+    poly(lin(32, 45, '#16234f', '#060b22'), [5, 32], [95, 32], [96, 40], [92, 45], [8, 45], [4, 40]);                                      // front
+    poly('#02040f', [30, 36], [70, 36], [68, 42], [32, 42]); for (const x of [38, 46, 54, 62]) poly('#1d2c62', [x, 36], [x + 1, 36], [x + 1, 42], [x, 42]);
+    poly('#48609f', [35, 33], [38, 33], [38, 46], [35, 46]); poly('#48609f', [62, 33], [65, 33], [65, 46], [62, 46]);                      // push bar
+    poly('#05081c', [33, 4], [67, 4], [68, 8], [32, 8]);                                                                                   // the light bar's foot
+    return { w: c.width, h: c.height, d: g.getImageData(0, 0, c.width, c.height).data };
+  }
+  function sizeRoad(w, h) {
+    PW = w; PH = h; base = new Float32Array(w * h * 3); buf = new Float32Array(w * h * 3); pimg = X.createImageData(w, h);
+    hy = Math.round(h * .44); vx = w * .72;
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const hill = (i, a, b, c, o) => a * Math.sin(i / 31 + o) + b * Math.sin(i / 13 + o * 2) + c * Math.sin(i / 5.3 + o);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      let r, g, b; const gl = Math.exp(-(((i - vx) / (w * .34)) ** 2) - ((j - hy) / (h * .3)) ** 2);
+      if (j < hy) {                                                             // sky, two rows of hills
+        const v = j / hy; r = .005 + .06 * v * v + gl * .16; g = .015 + .1 * v * v + gl * .2; b = .1 + .34 * v * v + gl * .42;
+        if (j > hy - 13 - hill(i, 5, 3, 1, 1)) { r = .012 + gl * .035; g = .035 + gl * .06; b = .18 + gl * .15; }
+        if (j > hy - 5 - hill(i, 2.5, 2, 1, 4)) { r = .006; g = .016; b = .085 + gl * .03; }
+      } else {                                                                  // ground, road, its edge lines
+        const p = j - hy + .6, dx = Math.abs(i - vx) / (p * 1.75), n = (rnd() - .5) * .02;
+        if (dx > 1.06) { r = .01 + n; g = .028 + n; b = .12 + n + .05 * gl; } else { const s = .035 + .035 * p / h; r = s + n; g = s * 1.25 + n; b = s * 2.8 + n + gl * .06; }
+        if (dx > .955 && dx < .995 && p > 1) { r = .34; g = .4; b = .62; }
+      }
+      const o = (j * w + i) * 3; base[o] = r; base[o + 1] = g; base[o + 2] = b;
+    }
+    stars = []; for (let k = 0; k < w / 7; k++) stars.push([(Math.floor(rnd() * hy * .62) * w + Math.floor(rnd() * w)) * 3, .25 + rnd() * .75, rnd() * 6]);
+    const cw = Math.round(Math.min(w * .34, h * .92)); near = car(cw); far = car(Math.round(cw * .36));
+  }
+  function glow(cx, cy, rad, r, g, b, sq = 1, top = 0) {
+    for (let j = Math.max(top, cy - rad * sq | 0); j <= Math.min(PH - 1, cy + rad * sq); j++) for (let i = Math.max(0, cx - rad | 0); i <= Math.min(PW - 1, cx + rad); i++) {
+      const q = 1 - Math.hypot(i - cx, (j - cy) / sq) / rad; if (q <= 0) continue;
+      const f = q * q * q, o = (j * PW + i) * 3; buf[o] += r * f; buf[o + 1] += g * f; buf[o + 2] += b * f;
+    }
+  }
+  function box(X, Y, w, h, r, g, b) {
+    for (let j = Y | 0; j < Y + h; j++) for (let i = X | 0; i < X + w; i++) if (i >= 0 && j >= 0 && i < PW && j < PH) { const o = (j * PW + i) * 3; buf[o] = r; buf[o + 1] = g; buf[o + 2] = b; }
+  }
+  function cop(s, cx, by, t, ph) {
+    const u = s.w / 100, X = Math.round(cx - s.w / 2), Y = Math.round(by - s.h), c = (t * 4 + ph) % 1, ly = Y + 5.5 * u;
+    const red = c < .42 ? 1 : .06, blue = c > .5 && c < .92 ? 1 : .06;          // each side lights up 1.25 times a second (under 3: safe to look at)
+    glow(cx - 12 * u, ly, 62 * u, .95 * red, .05 * red, .1 * red); glow(cx + 12 * u, ly, 62 * u, .06 * blue, .2 * blue, 1.1 * blue);
+    glow(cx - 34 * u, by + 12 * u, 70 * u, .55 * red, .02 * red, .05 * red, .34, hy); glow(cx + 34 * u, by + 12 * u, 70 * u, .03 * blue, .1 * blue, .8 * blue, .34, hy);   // on the road
+    glow(cx, by + 14 * u, 66 * u, .42, .42, .36, .3, hy);
+    for (let j = 0; j < s.h; j++) for (let i = 0; i < s.w; i++) {
+      const q = (j * s.w + i) * 4, x = X + i, y = Y + j; if (s.d[q + 3] < 77 || x < 0 || y < 0 || x >= PW || y >= PH) continue;
+      for (let k = 0; k < 3; k++) buf[(y * PW + x) * 3 + k] = (s.d[q + k] / 255) ** 1.2 * .8;
+    }
+    box(X + 34 * u, Y + 3 * u, 14 * u, 4.4 * u, .25 + .75 * red, .05 + .3 * red * red, .06 + .2 * red); box(X + 52 * u, Y + 3 * u, 14 * u, 4.4 * u, .04 + .3 * blue, .1 + .5 * blue, .3 + .7 * blue);
+    for (const d of [-1, 1]) { const x = cx + d * 33 * u, y = Y + 36 * u; glow(x, y, 26 * u, .9, .86, .7); box(x - 7 * u, y - 2.4 * u, 14 * u, 5 * u, 1, 1, .93); }
+  }
+
+  // one loop, t from 0 to 1 (3.2 s): every movement in it comes round, so the end meets the start
+  const out = document.getElementById('out'), O = out.getContext('2d'), sc = document.createElement('canvas'), X = sc.getContext('2d'), TAU = Math.PI * 2;
+  const lg = document.createElement('canvas'), L = lg.getContext('2d', { willReadFrequently: true });
+  sc.width = 640; sc.height = 210; lg.width = 700; lg.height = 420;
+  function drawLogo() {
+    L.setTransform(1.12, 0, 0, 1.12, 30, 76);
+    orb(72, 74, 66); word('III', 27, 99, 66, 84, GOLD, 4, '#7a2c00');
+    word('NEED FOR SPEED', 160, 62, 50, 424, CHROME, 4, '#0a1c6c'); word('HOT PURSUIT', 151, 121, 57, 424, GOLD, 5, '#7a2c00');
+    L.setTransform(1, 0, 0, 1, 0, 0);
+    const line = (t, y, c) => { L.font = '700 24px PixelSlant'; L.fillStyle = '#00062a'; for (const [a, b] of [[3, 3], [0, 3], [3, 0]]) L.fillText(t, 58 + a, y + b); L.fillStyle = c; L.fillText(t, 58, y); };
+    line('THE REAL 1998 GAME', 304, '#ffffff'); line('IN YOUR BROWSER, ONLINE', 338, '#ffd800');
+    const id = L.getImageData(0, 0, lg.width, lg.height), d = id.data, N = 11;
+    for (let y = 0; y < lg.height; y++) for (let x = 0; x < lg.width; x++) { const o = (y * lg.width + x) * 4, b = BAYER[(y & 3) * 4 + (x & 3)]; if (d[o + 3]) for (let c = 0; c < 3; c++) d[o + c] = Math.min(N, Math.floor(d[o + c] / 255 * N + b)) * 255 / N; }
+    L.putImageData(id, 0, 0);
+  }
+  window.ready = document.fonts.load('18px "Russo One"').then(() => document.fonts.load('700 24px PixelSlant')).then(() => { sizeRoad(sc.width, sc.height); drawLogo(); });
+  window.frame = (t) => {
+    buf.set(base);
+    for (const [o, v, p] of stars) { const s = v * (.75 + .25 * Math.sin(t * TAU + p)); buf[o] += s * .7; buf[o + 1] += s * .8; buf[o + 2] += s; }
+    for (let j = hy + 2; j < PH; j++) {                                         // the centre line runs away to the horizon: the view is backwards
+      const p = j - hy + .6; if (((60 / p - t * 8 * 2.4) % 2.4 + 2.4) % 2.4 > 1.1) continue;
+      const lw = Math.max(.5, p * .045), f = Math.min(1, .3 + p / (PH - hy));
+      for (let i = Math.round(vx - lw); i <= vx + lw; i++) { const o = (j * PW + i) * 3; buf[o] = .95 * f; buf[o + 1] = .72 * f; buf[o + 2] = .12 * f; }
+    }
+    cop(far, vx - PH * .2 + Math.sin(t * TAU) * 3, hy + (PH - hy) * .33, t, .3);
+    cop(near, vx + PH * .4 + Math.sin(t * TAU + 1) * 5, PH * .92 + Math.sin(t * 2 * TAU) * 1.2, t, 0);
+    const q = pimg.data, N = 13;
+    for (let j = 0, o = 0, k = 0; j < PH; j++) for (let i = 0; i < PW; i++, o += 3, k += 4) { const b = BAYER[(j & 3) * 4 + (i & 3)]; for (let c = 0; c < 3; c++) q[k + c] = Math.min(N, Math.floor(Math.min(1, buf[o + c]) * N + b)) * 255 / N; q[k + 3] = 255; }
+    X.putImageData(pimg, 0, 0); O.imageSmoothingEnabled = false; O.drawImage(sc, 0, 0, 1280, 420); O.drawImage(lg, 0, 0); O.fillStyle = '#ffd800'; O.fillRect(0, 416, 1280, 4);
+    return out.toDataURL('image/png');
+  };
+</script>
