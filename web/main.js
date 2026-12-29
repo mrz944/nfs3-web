@@ -1882,6 +1882,7 @@ function setupOnline() {
       const title = el('div', { className: 'rname', textContent: r.name });
       title.append(el('span', { className: 'tag cnt', textContent: `${r.players.length}/${r.max}` }));
       if (r.locked) title.append(el('span', { className: 'tag', textContent: 'password', title: 'Needs a password' }));
+      if (r.race?.cheats) title.append(el('span', { className: 'tag', textContent: 'cheats', title: 'Cheat codes are on in this room: GOFAST or cheat cars' }));
       if (r.racing) title.append(el('span', { className: 'tag race', textContent: 'racing', title: 'Someone in this room is in the game' }));
       const who = el('div', { className: 'sub' }, ...r.players.flatMap((p, i) => [...(i ? [', '] : []), flagged(p.name, p.cc)]));
       const join = el('button', { className: 'small', textContent: full ? 'Full' : 'Join', disabled: full || !!net.id });
@@ -1950,10 +1951,15 @@ function setupOnline() {
       `cls=${pos(r.cls, ['A', 'B', 'C', 'any'])}`, `opp=${opp}`, `skill=${pos(r.oppSkill, ['normal', 'aggressive'])}`,
       `aicar=${opp ? pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1 : 0}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
       `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
-    const me = [...(my.car ? [`car=${my.car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`,
+    // a cheat car (the room's Cheat codes): the game's lobby gets this player's normal car, and the
+    // cheat car's number goes with it (runtime/cheats.c)
+    const go = Number.isInteger(r.cheatCars) ? r.cheatCars : r.cheatCars === 'pick' && /^go\d\d$/.test(my.car) ? Number(my.car.slice(2)) : -1;
+    const car = go >= 0 || /^go\d\d$/.test(my.car) ? room.carFor().car : my.car;
+    const me = [...(car ? [`car=${car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`,
       // everyone's: whether the race waits for the network, the police and traffic, and the room's rules
       `free=${r.free === 0 ? 0 : 1}`, ...(Number.isInteger(r.cops) ? [`cops=${r.cops}`, `cars=${r.traffic === 'on' ? r.cars | 0 : 0}`] : []), `ghosts=${r.ghosts ? 1 : 0}`,
-      `at=${r.gears === 0 ? 0 : 1}`, `tune=${r.tuning === 0 ? 0 : 1}`, `inst=${r.instant === 0 ? 0 : 1}`];
+      `at=${r.gears === 0 ? 0 : 1}`, `tune=${r.tuning === 0 ? 0 : 1}`, `inst=${r.instant === 0 ? 0 : 1}`,
+      ...(r.gofast ? ['fast=1'] : []), ...((r.cheatCars ?? 'off') !== 'off' ? ['gos=1'] : []), ...(go >= 0 ? [`go=${go}`] : [])];
     parkOnStart = false;                                            // a new race while the game loads: it's for this one
     autoPlan = {
       role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id, run: ++autoRuns,
@@ -2133,6 +2139,11 @@ const CARS = {
   elni: 'El Niño', f355: 'Ferrari 355 F1 Spider', ffal: 'Ford Falcon GT', fm50: 'Ferrari 550 Maranello', hgts: 'HSV VT GTS', jxjr: 'Jaguar XJR-15',
   jxk8: 'Jaguar XK8', jxkr: 'Jaguar XKR', knoc: 'Knockout', lcop: 'Pursuit Diablo SV', lstm: 'Lister Storm', merc: 'Mercedes CLK-GTR',
   peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
+  // the cheat cars, by their codes (lobby.mjs CHEAT_CARS)
+  go00: 'Soft-top coupe', go01: 'Roadster', go02: 'Classic off-roader', go03: 'Armoured truck', go04: 'Executive sedan', go05: 'Muscle car',
+  go06: 'Big station wagon', go07: 'SUV', go08: 'Van', go09: 'Classic coupe', go10: 'Old pickup', go11: 'Off-roader', go12: 'School bus',
+  go13: 'Taxi', go14: 'Box truck', go15: 'Station wagon', go16: 'Family sedan', go17: 'Police sedan', go18: 'Police coupe', go19: 'Police car',
+  go20: 'Ranger off-roader',
 };
 const LAP_TAGS = [[128, 'CHT', 'driven with a cheat code on (GOFAST and the like)', 'cht'], [64, 'MOD', 'driven with mods on'], [512, 'MT', 'manual gearbox'], [1024, 'AT', 'automatic gearbox'], [32, 'AT+', 'smarter automatic gearbox'], [16, 'IS', 'instant steering'], [256, 'TUN', "tuned car (the game's Car Tuning, or speedrun tuning)"], [2048, 'AID', 'driving assists on'], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
 const lapTag = ([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'ltag', textContent: t, title });

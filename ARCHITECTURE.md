@@ -217,6 +217,11 @@ host's numbers. In two-player races both machines do it, with stand-ins only for
 - **AT+, tuning, instant steering**: where a room doesn't allow one, each player's own game leaves it
   out (`game_rules`). The game itself drops tuning online. With Smooth online on, where each game drives its
   own car, `TUNE_READS` lets it through for that car.
+- **Cheat codes** (`runtime/cheats.c`): GOFAST and the GO00 to GO20 cars, which the game switches off
+  online. GOFAST is put back in every game. A cheat car's number travels in unused bytes of the player's
+  lobby record, and goes into that player's place on the grid the way the game's own traffic does; its
+  size, sound and dashboard are set per car. Laps count on the Cheats & Mods boards, and their
+  replays aren't kept.
 
 ### Pauses
 

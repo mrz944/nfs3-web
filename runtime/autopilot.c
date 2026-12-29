@@ -150,13 +150,14 @@ static void report(int s) {
  * abrake=0,acoll=0,atrac=0,aline=0,anav=0" (the host's), "car=diab,trans=1,color=2,free=1,cops=6,cars=4,
  * ghosts=0,at=1,tune=1,inst=1" (everyone's; free: the race doesn't wait for the network, ghosts: players
  * drive through each other, runtime/net.c; cops, cars: police and traffic, auto_grid; at, tune, inst: AT+,
- * speedrun tuning and instant steering allowed, runtime/game.c).
+ * speedrun tuning and instant steering allowed, runtime/game.c; and with cheat codes on "fast=1",
+ * "gos=1", "go=12", runtime/cheats.c).
  * The race's are the game's lists (the table at 0x5563e8: name, items, variable), each value the
  * position in its list: classLimiter 0x6fd504 (A, B, C, unlimited), oppnumber 0x6fd4d0 (none,
  * one, full grid), ai 0x6fd4f0 (normal, aggressive), opcars 0x6fd4d4 (none, class A, B, C, then
  * single cars), traffic 0x6fd4e8 (on, off), braking 0x6fd474, collision 0x6fd484, traction
  * 0x6fd488, bestline 0x6fd47c, navigator 0x6fd480 (off, on), laps 0x6fd4b0 (2, 4, 8). */
-static char race_spec[256];
+static char race_spec[512];
 static char game_name[24];                        /* "game=": the name the host's game gets, the one a client joins */
 static char hosted_name[24];                      /* the name of the game this game last created */
 static char joined_name[24];                      /* and of the one it last joined */
@@ -180,6 +181,7 @@ static void spec_game(void) {
     extern void game_rules(int off); extern void net_ghost_players(int on);
     game_rules((spec_int("inst=") == 0 ? 1 : 0) | (spec_int("at=") == 0 ? 2 : 0) | (spec_int("tune=") == 0 ? 4 : 0));
     net_ghost_players(spec_int("ghosts=") == 1);
+    extern void cheats_race(int f, int allowed, int car); cheats_race(spec_int("fast="), spec_int("gos="), spec_int("go="));
 }
 /* More police and traffic online. The game's car table, slots (0x6fd52c, 0x6c each) and car blocks
  * (0x5e1120, 0x5eabe0) have room for 16 cars, and Hot Pursuit alone uses 12 (two racers, 6 police,
@@ -192,6 +194,7 @@ static void spec_game(void) {
 int auto_grid(CPU *c) {
     enum { SLOTS = 0x6fd52c, SLOT = 0x6c };
     uint32_t from = RD32(c->r[ESP]); int pursuit = from == 0x474c3au;
+    { extern void cheats_grid(int online_race), laps_new_race(void); laps_new_race(); cheats_grid((pursuit || from == 0x473ea8u) && RD32(0x6fd3b0u) >= 2); }
     if ((!pursuit && from != 0x473ea8u) || RD32(0x6fd3b0u) < 2 || (grid_cops < 0 && grid_traffic < 0)) return 0;
     int racers = (int)(RD32(0x6fd518u) + RD32(0x6fd51cu) + RD32(0x6fd520u));
     int cops = pursuit ? (int)RD32(0x6fd524u) : 0, traffic = (int)RD32(0x6fd528u);
@@ -213,7 +216,7 @@ static void apply_race(void) {
         {"cls", 0x6fd504u}, {"opp", 0x6fd4d0u}, {"skill", 0x6fd4f0u}, {"aicar", 0x6fd4d4u}, {"traffic", 0x6fd4e8u},
         {"abrake", 0x6fd474u}, {"acoll", 0x6fd484u}, {"atrac", 0x6fd488u}, {"aline", 0x6fd47cu}, {"anav", 0x6fd480u},
     };
-    char buf[256]; snprintf(buf, sizeof buf, "%s", race_spec);
+    char buf[512]; snprintf(buf, sizeof buf, "%s", race_spec);
     for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
         char *eq = strchr(tok, '='); if (!eq) continue; *eq = 0;
         int v = atoi(eq + 1);
@@ -240,7 +243,7 @@ static void apply_race(void) {
  * the car's folder name at +0x110), gearbox (trans 0x6fd2d4: manual, automatic) and colour (the
  * Colour button: 0x439760(car) colours, 0x4397d0(car, player 0, index) sets one) */
 static void apply_me(CPU *c) {
-    char buf[256]; snprintf(buf, sizeof buf, "%s", race_spec);
+    char buf[512]; snprintf(buf, sizeof buf, "%s", race_spec);
     int car = -1, trans = -1, color = -1;
     for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
         char *eq = strchr(tok, '='); if (!eq) continue; *eq = 0;
@@ -258,6 +261,7 @@ static void apply_me(CPU *c) {
     if (trans == 0 || trans == 1) WR32(0x6fd2d4u, (uint32_t)trans);
     uint32_t id = RD32(0x6fd2bcu);
     if (color >= 0 && color < (int)gcall(c, 0x439760u, id, 0, 0, 0)) gcall(c, 0x4397d0u, id, 0, (uint32_t)color, 0);
+    { extern void cheats_mark(void); cheats_mark(); }
     rt_log("auto: my car %u, gearbox %u, colour %u", id, RD32(0x6fd2d4u), gcall(c, 0x439790u, id, 0, 0, 0));
 }
 
@@ -288,6 +292,7 @@ static void results(void) {
         int timed = st == 3 ? (int)race_laps : laps;
         for (int i = 0; i < timed && i < 8; i++) { uint32_t lt = RD32(p + 0x240 + 4u * (uint32_t)i); r[n].time += lt; if (lt && (!r[n].best || lt < r[n].best)) r[n].best = lt; }
         uint32_t code = RD32(p + 0x1e4); memcpy(r[n].car, &code, 4); r[n].car[4] = 0;
+        { extern int cheat_car(int k); int go = cheat_car(slot); if (go >= 0) snprintf(r[n].car, sizeof r[n].car, "go%02d", go); }
         for (int i = 0; i < 4; i++) if (r[n].car[i] < 33 || r[n].car[i] > 126 || r[n].car[i] == '"' || r[n].car[i] == '\\') r[n].car[i] = '?';
         r[n].name[0] = 0;
         for (int i = 0; i < 8; i++) if ((int16_t)RD16(0x7a227au + 2u * (uint32_t)i) == slot) {
@@ -357,7 +362,7 @@ static int right_lobby(void) {
 /* the step for the shown menu, from inside its tick; returns an action code for the loop (0: none) */
 static void begin(int r, int n, const char *race, int rn);
 void rt_auto_start(int r, int n, const char *race, int rn);
-static char again[256];                           /* natively: RT_AUTO_AGAIN=race, raced after the first */
+static char again[512];                           /* natively: RT_AUTO_AGAIN=race, raced after the first */
 static int again_as, again_seats, redone;          /* natively: RT_AUTO_AGAIN_AS=host|client, RT_AUTO_AGAIN_SEATS=n for it */
 static uint32_t step(CPU *c, uint32_t menu) {
     const char *m = menu_name(menu);
@@ -499,7 +504,7 @@ static uint32_t after(CPU *c, uint32_t menu) {
     (void)c;
     if (!strcmp(m, "postgame") && getenv("RT_AUTO_LEAVE") && t - menu_since > 3000 && role > 0 && role != 3) { void rt_auto_leave(void); rt_auto_leave(); return 0; }   /* natively (tests) */
     if (!strcmp(m, "postgame") && again[0] && t - menu_since > 3000) {   /* natively: RT_AUTO_AGAIN=race, the next race */
-        char race[256]; snprintf(race, sizeof race, "%s", again); again[0] = 0;
+        char race[512]; snprintf(race, sizeof race, "%s", again); again[0] = 0;
         rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, race, run + 1);   /* as the page does: queued */
     }
     return 0;
@@ -557,7 +562,7 @@ static void do_stop(void) { if (role > 0) rt_log("auto: stopped"); role = -1; re
  * becomes a command (the race copied in), and autopilot_frame() carries them out in order on the
  * game's thread, so the walk's state is only ever touched there. */
 enum { CMD_START = 1, CMD_GO, CMD_LEAVE, CMD_STOP };
-typedef struct { int kind, r, n, run; char race[256]; } AutoCmd;
+typedef struct { int kind, r, n, run; char race[512]; } AutoCmd;
 #define NCMD 8
 static AutoCmd cmds[NCMD];
 static unsigned cmd_in, cmd_out;

@@ -17,7 +17,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync,
 import { join } from 'node:path';
 import { clientIp, notOurPage } from './relay.mjs';
 import { TOKEN } from './players.mjs';
-import { ASSISTS_SINCE } from './laps.mjs';
+import { ASSISTS_SINCE, FLAG as LAP } from './laps.mjs';
 
 export const REPLAY_SIZE = 0x296f8, CONFIG_SIZE = 0x20f0;
 // race settings in the config copy at the start of the file (0x6fd4ac.. - 0x6fbb40, game.c):
@@ -115,6 +115,8 @@ export function createReplays(dir, { players, laps }) {
         if (laps.cheated(race, why)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, ${why}: its laps go to the cheats & mods boards`);
         send(res, 409, { error: 'cheat', why }); return;
       }
+      // a cheat car online (runtime/cheats.c) isn't in the config's byte, but the game flagged the laps
+      if (own.some((l) => l.f & LAP.cheat)) { send(res, 409, { error: 'cheat', why: 'driven in a cheat car or with cheat codes on' }); return; }
       // the car's gearbox, tuning and driving assists, for laps from a build that didn't send them
       // (laps.mjs); laps that sent their tuning sent the rest but (before 2026-12-09) the assists.
       // None (as 0) is listed too: the replay may go, what it showed stays

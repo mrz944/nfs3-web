@@ -23,6 +23,10 @@
 // the default.
 const ONOFF = [[0, 'Off'], [1, 'On']], ALLOW = [[1, 'Allowed'], [0, 'Not allowed']];
 export const TRACKS = ['Hometown', 'Redrock Ridge', 'Atlantica', 'Rocky Pass', 'Country Woods', 'Lost Canyons', 'Aquatica', 'The Summit', 'Empire City'];
+// The game's cheat cars, GO00 to GO20 (typed in its menus; runtime/cheats.c): the traffic's and the
+// police's. A player's car is then "go12". room.js and main.js have the names too.
+export const CHEAT_CARS = ['Soft-top coupe', 'Roadster', 'Classic off-roader', 'Armoured truck', 'Executive sedan', 'Muscle car', 'Big station wagon', 'SUV', 'Van', 'Classic coupe', 'Old pickup', 'Off-roader', 'School bus', 'Taxi', 'Box truck', 'Station wagon', 'Family sedan', 'Police sedan', 'Police coupe', 'Police car', 'Ranger off-roader'];
+const goCode = (i) => String(i).padStart(2, '0');
 export const SPEC = [
   { key: 'type', label: 'Race', opts: [['single', 'Single Race'], ['pursuit', 'Hot Pursuit']] },   // Hot Pursuit: AI cops, no AI racers
   { key: 'track', label: 'Track', opts: TRACKS.map((t, i) => [i, t]) },
@@ -47,6 +51,9 @@ export const SPEC = [
   { key: 'gears', group: 'rules', label: 'AT+ gearbox', opts: ALLOW, hint: 'The smarter automatic from Options. Not allowed: everyone\'s automatic is the game\'s own.' },
   { key: 'tuning', group: 'rules', label: 'Speedrun tuning', opts: ALLOW, hint: 'The tuned car from Options, for players who have it on (needs Smooth online). Not allowed: every car drives as the game made it.' },
   { key: 'instant', group: 'rules', label: 'Instant steering', opts: ALLOW, hint: 'From Options. Not allowed: everyone steers the game\'s own way.' },
+  // cheat codes (a box of their own): the game's own, which it switches off online (runtime/cheats.c)
+  { key: 'gofast', group: 'cheats', label: 'GOFAST', opts: ONOFF, hint: 'The game\'s GOFAST code for every player: much stronger engines, a higher top speed and more grip.' },
+  { key: 'cheatCars', group: 'cheats', label: 'Cheat cars', opts: [['off', 'Off'], ['pick', 'Players choose'], ...CHEAT_CARS.map((n, i) => [i, `Everyone: ${n} (GO${goCode(i)})`])], hint: 'The traffic and police cars from the game\'s GO codes. Players choose: they are in everyone\'s car list, in any class. Or one car for everyone.' },
   { key: 'aBrake', label: 'Braking assist', opts: ONOFF, assist: true },
   { key: 'aCollision', label: 'Collision recovery', opts: ONOFF, assist: true },
   { key: 'aTraction', label: 'Traction assist', opts: ONOFF, assist: true },
@@ -135,10 +142,12 @@ export function lobbyState(room) {
   const { t, ...p } = phaseMsg(room);
   return { ...p, mods: room.mods, race: room.race, chat: room.chat, spec: SPEC, results: room.results || null, members: Object.fromEntries(others(room).map((c) => [c.id, memberView(c)])) };
 }
+export const cheatsOn = (r) => !!r.gofast || (r.cheatCars ?? 'off') !== 'off';
 // the browser's line about a room: the race, how many are ready, what's going on
 export const roomRace = (room) => ({
   phase: room.phase, ready: others(room).filter((c) => c.ready).length, type: room.race.type,
   track: room.race.track, laps: room.race.laps, dir: room.race.dir, mirror: room.race.mirror, night: room.race.night, weather: room.race.weather, cls: room.race.cls,
+  ...(cheatsOn(room.race) ? { cheats: true } : {}),
 });
 
 // The countdown: it runs while 2 or more are ready. 20 s; +5 s for each new Ready (60 s at most

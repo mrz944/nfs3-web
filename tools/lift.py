@@ -63,6 +63,9 @@ HOOK_ENTRY = {
         0x430C80: "net_contact",         # two cars close by: do they touch? Not a ghost (a player who isn't heard any more)
         0x4BB4C0: "net_draw_car",        # a car is drawn: a ghost see-through
         0x4E7630: "net_wait_players",    # what the game does while it waits: back from a pause, not for a player who is gone
+        0x42BCB0: "cheat_car_size",      # a car's body gets its size: a cheat car online has its model's (runtime/cheats.c)
+        0x413BC0: "cheat_car_sound",     # the engine sounds are loaded: a cheat car's online
+        0x494FA0: "cheat_car_dash",      # and the dashboard
     },
 }
 

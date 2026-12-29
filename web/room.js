@@ -11,9 +11,17 @@ const CAR_NAMES = {
   elni: 'El Niño', f355: 'Ferrari 355 F1 Spider', ffal: 'Ford Falcon GT', fm50: 'Ferrari 550 Maranello', hgts: 'HSV VT GTS', jxjr: 'Jaguar XJR-15',
   jxk8: 'Jaguar XK8', jxkr: 'Jaguar XKR', lcop: 'Pursuit Diablo SV', lstm: 'Lister Storm', merc: 'Mercedes CLK-GTR',
   peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
+  // the cheat cars, by their codes (lobby.mjs CHEAT_CARS)
+  go00: 'Soft-top coupe', go01: 'Roadster', go02: 'Classic off-roader', go03: 'Armoured truck', go04: 'Executive sedan', go05: 'Muscle car',
+  go06: 'Big station wagon', go07: 'SUV', go08: 'Van', go09: 'Classic coupe', go10: 'Old pickup', go11: 'Off-roader', go12: 'School bus',
+  go13: 'Taxi', go14: 'Box truck', go15: 'Station wagon', go16: 'Family sedan', go17: 'Police sedan', go18: 'Police coupe', go19: 'Police car',
+  go20: 'Ranger off-roader',
 };
 const CLASS = ['A', 'B', 'C'];
 const NOT_IN_PURSUIT = ['opp', 'oppSkill', 'oppCar'];    // Hot Pursuit: the players and AI cops, no AI racers
+const GO_CAR = /^go(?:[01]\d|20)$/;                       // a cheat car: "go12" (runtime/cheats.c)
+const GO_CARS = Object.keys(CAR_NAMES).filter((c) => GO_CAR.test(c)).sort();
+const goName = (c) => `${CAR_NAMES[c]} (${c.toUpperCase()})`;
 export const carName = (c) => CAR_NAMES[c] || String(c || '').toUpperCase();
 
 // ---------------------------------------------------------------- the game's cars
@@ -87,10 +95,18 @@ export function setupRoom(d) {
   // ---- my car: the cars the class allows
   function allowed() {
     const cls = L()?.race?.cls || 'any';
-    const all = cars ? Object.keys(cars) : Object.keys(CAR_NAMES).filter((c) => !/cop$|^peln$/.test(c));
+    const all = cars ? Object.keys(cars) : Object.keys(CAR_NAMES).filter((c) => !/cop$|^peln$/.test(c) && !GO_CAR.test(c));
     const key = (c) => carName(c).replace(/^\W+/, '');
     return all.filter((c) => cls === 'any' || !cars || cars[c].cls === cls).sort((a, b) => key(a).localeCompare(key(b)));
   }
+  // Cheat cars, as the room has them (lobby.mjs cheatCars): the one everyone drives, or this player's
+  // own (mine.cheat, kept for the next room that allows them). mine.car stays a normal car: the
+  // game's own lobby knows only those (main.js, runtime/cheats.c)
+  const everyone = () => { const v = L()?.race?.cheatCars; return Number.isInteger(v) ? 'go' + String(v).padStart(2, '0') : ''; };
+  const myCheat = () => (L()?.race?.cheatCars === 'pick' && GO_CAR.test(mine.cheat || '') ? mine.cheat : '');
+  const sentCar = () => myCheat() || mine.car;
+  // the car a member will drive (a cheat car the room doesn't allow any more: their page sends the normal one)
+  const carOf = (m) => (m.car && everyone()) || m.car;
   // the car must be in the room's class (the owner can change it any time): else the player's own
   // pick when the class allows it again, else a default
   function fixCar(send = true) {
@@ -105,7 +121,7 @@ export function setupRoom(d) {
     const n = cars?.[mine.car]?.colors.length || 0;
     if (n && mine.color >= n) { mine.color = 0; changed = true; }
     if (changed) saveMine();
-    if (send && (changed || !memberOf(net.id).car)) net.setMe({ car: mine.car, trans: mine.trans, color: mine.color });
+    if (send && (changed || memberOf(net.id).car !== sentCar())) net.setMe({ car: sentCar(), trans: mine.trans, color: mine.color });
   }
   async function loadCars() {
     cars = await gameCars(d.gameDir).catch(() => null);
@@ -118,18 +134,21 @@ export function setupRoom(d) {
   // the game options a player has on, without the ones this room doesn't allow (the game leaves them out)
   const allowedAids = (a) => { const r = L()?.race || {}; return Object.fromEntries(Object.entries(a || {}).map(([k, v]) => [k, v && r[k] !== 0 && !(k === 'tuning' && r.free === 0)])); };    // (tuning: smooth online only, runtime/game.c)
   let assistsOpen = false;            // the race's Driving assists box, as the player left it
+  let cheatsOpen = false;             // and the Cheat codes box
   const swatch = (c) => el('i', { className: 'swatch', style: `background:${c}` });
+  // the cheat codes on in the room, in a few words
+  const cheatNames = (r) => [r.gofast ? 'GOFAST' : '', r.cheatCars === 'pick' ? 'Cheat cars' : everyone() ? `${carName(everyone())} for everyone` : ''].filter(Boolean);
   function drawRace() {
     const l = L(); if (!l) return;
     const own = net.isOwner && (l.phase === 'waiting' || l.phase === 'countdown');
     const r = l.race;
     $('race-track').textContent = optLabel('track', r.track);
-    $('race-sub').textContent = [r.type === 'pursuit' ? 'Hot Pursuit' : '', `${r.laps} laps`, r.dir === 'back' ? 'Backward' : '', r.mirror ? 'Mirrored' : '', r.night ? 'Night' : '', r.weather ? 'Weather' : '', r.cls !== 'any' ? optLabel('cls', r.cls) : ''].filter(Boolean).join(' · ');
+    $('race-sub').textContent = [r.type === 'pursuit' ? 'Hot Pursuit' : '', `${r.laps} laps`, r.dir === 'back' ? 'Backward' : '', r.mirror ? 'Mirrored' : '', r.night ? 'Night' : '', r.weather ? 'Weather' : '', r.cls !== 'any' ? optLabel('cls', r.cls) : '', ...cheatNames(r)].filter(Boolean).join(' · ');
     const box = $('race-opts');
     // keep the open select (a redraw while choosing would close it)
     if (box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
     box.textContent = '';
-    const main = el('div', { className: 'ropts' }), rules = el('div', { className: 'ropts' }), assists = el('div', { className: 'ropts' });
+    const main = el('div', { className: 'ropts' }), rules = el('div', { className: 'ropts' }), assists = el('div', { className: 'ropts' }), cheats = el('div', { className: 'ropts' });
     for (const s of l.spec) {
       if (r.type === 'pursuit' ? NOT_IN_PURSUIT.includes(s.key) : s.key === 'cops') continue;
       if (s.key === 'cars' && r.traffic !== 'on') continue;
@@ -140,27 +159,36 @@ export function setupRoom(d) {
       sel.onchange = () => {
         const v = JSON.parse(sel.value);
         net.setRace({ [s.key]: v });
-        try { localStorage.setItem('nfs3.race', JSON.stringify({ ...r, [s.key]: v })); } catch {}   // Quick Race makes rooms with it
+        // Quick Race makes rooms with it, but never with cheat codes on
+        try { localStorage.setItem('nfs3.race', JSON.stringify({ ...r, [s.key]: v, gofast: undefined, cheatCars: undefined })); } catch {}
       };
-      (s.assist ? assists : s.group === 'rules' ? rules : main).append(el('label', {}, el('span', { textContent: s.label, title: s.hint || '' }), sel));
+      (s.assist ? assists : s.group === 'rules' ? rules : s.group === 'cheats' ? cheats : main).append(el('label', {}, el('span', { textContent: s.label, title: s.hint || '' }), sel));
     }
     // open or shut as the player left it: the box is drawn again at every change in the room
     const more = el('details', { className: 'assists', open: assistsOpen }, el('summary', { textContent: 'Driving assists' }), assists);
     more.ontoggle = () => { assistsOpen = more.open; };
     const ruleBox = el('details', { className: 'assists', open: rulesOpen }, el('summary', { textContent: 'Online rules' }), rules);
     ruleBox.ontoggle = () => { rulesOpen = ruleBox.open; };
-    box.append(main, ruleBox, more);
+    const on = cheatNames(r);
+    const cheatBox = el('details', { className: 'assists', open: cheatsOpen }, el('summary', { textContent: `Cheat codes${on.length ? `: ${on.join(', ')}` : ''}` }), cheats,
+      el('p', { className: 'muted', textContent: 'Laps with GOFAST or in a cheat car count on the Cheats & Mods boards.' }));
+    cheatBox.ontoggle = () => { cheatsOpen = cheatBox.open; };
+    box.append(main, ruleBox, cheatBox, more);
     const owner = l.owner === net.id ? 'You set up the race.' : `${nameOf(l.owner)} sets up the race.`;
-    $('race-note').textContent = `${owner} The race starts by itself when the countdown ends, with these settings and each player's own car.`;
+    $('race-note').textContent = `${owner} The race starts by itself when the countdown ends, with these settings and ${everyone() ? `everyone in the same car: ${goName(everyone())}` : 'each player\'s own car'}.`;
   }
   function drawCar() {
     const sel = $('my-car');
     if (document.activeElement !== sel) {
       sel.textContent = '';
-      for (const c of allowed()) sel.append(el('option', { value: c, textContent: `${carName(c)}${cars ? ` (${cars[c].cls})` : ''}`, selected: c === mine.car }));
+      const all = everyone(), cheat = myCheat();
+      sel.disabled = !!all; sel.title = all ? 'The room\'s owner picked this car for everyone' : '';
+      if (all) sel.append(el('option', { value: all, textContent: goName(all), selected: true }));
+      else for (const c of allowed()) sel.append(el('option', { value: c, textContent: `${carName(c)}${cars ? ` (${cars[c].cls})` : ''}`, selected: c === mine.car && !cheat }));
+      if (!all && L()?.race?.cheatCars === 'pick') sel.append(el('optgroup', { label: 'Cheat cars' }, ...GO_CARS.map((c) => el('option', { value: c, textContent: goName(c), selected: c === cheat }))));
     }
     $('my-trans').value = mine.trans;
-    const cols = cars?.[mine.car]?.colors || [];
+    const cols = everyone() || myCheat() ? [] : cars?.[mine.car]?.colors || [];     // (a cheat car has its own paint)
     $('my-colors').replaceChildren(...cols.map((c, i) => {
       const b = el('button', { type: 'button', className: 'sw' + (i === mine.color ? ' on' : ''), title: `Colour ${i + 1}`, ariaLabel: `Colour ${i + 1}`, ariaPressed: String(i === mine.color) }, swatch(c));
       b.onclick = () => { mine.color = i; if (mine.car === mine.pick) mine.pickColor = i; saveMine(); net.setMe({ color: i }); drawCar(); };
@@ -180,10 +208,10 @@ export function setupRoom(d) {
     if (l?.owner === id) who.append(el('span', { className: 'tag', textContent: 'owner', title: 'Sets up the race' }));
     if (l?.pin === id) who.append(el('span', { className: 'tag race', textContent: 'host', title: 'The owner picked this player to host' }));
     if (m.mods) who.append(el('span', { className: 'tag', textContent: 'mods', title: 'Mods are on in this browser' }));
-    const col = cars?.[m.car]?.colors?.[m.color];
+    const drives = carOf(m), col = cars?.[drives]?.colors?.[m.color];
     // the game options this player races with (Options on the page), tagged as on the lap boards
     const car = el('span', { className: 'car' }, ...(col ? [swatch(col)] : []),
-      el('span', { className: 'cn', textContent: m.car ? carName(m.car) : '…' }),
+      el('span', { className: 'cn', textContent: drives ? carName(drives) : '…' }),
       ...(m.car ? d.optionTags(allowedAids(m.aids), m.trans === 'manual') : []));
     let link = '';
     if (me) link = net.relayRtt != null ? `server ${Math.round(net.relayRtt)} ms` : '';
@@ -377,7 +405,11 @@ export function setupRoom(d) {
   }
 
   // ---- inputs
-  $('my-car').onchange = () => { mine.car = mine.pick = $('my-car').value; mine.color = mine.pickColor = 0; saveMine(); net.setMe({ car: mine.car, color: 0 }); drawCar(); };
+  $('my-car').onchange = () => {
+    const v = $('my-car').value;
+    if (GO_CAR.test(v)) { mine.cheat = v; saveMine(); net.setMe({ car: v }); drawCar(); return; }
+    mine.cheat = ''; mine.car = mine.pick = v;  mine.color = mine.pickColor = 0; saveMine(); net.setMe({ car: mine.car, color: 0 }); drawCar();
+  };
   $('my-trans').onchange = () => { mine.trans = $('my-trans').value; saveMine(); net.setMe({ trans: mine.trans }); };
   $('ready-btn').onclick = () => { const r = !memberOf(net.id).ready; fixCar(); net.setMe({ ready: r }); };
   $('go-now').onclick = () => net.goNow();

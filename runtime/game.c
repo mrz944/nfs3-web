@@ -210,6 +210,7 @@ static int tuned_online(void) {                 /* may this player's car be tune
  * engine, gears and suspension: they have to be there by then, and the player's number (0x6fd4f4)
  * is, the network's roles not yet. */
 uint32_t game_tune_mode(uint32_t car) {
+    { extern void cheats_fast(void); cheats_fast(); }
     uint32_t mode = RD32(SPLIT_SCREEN), k = RD32(0x6fd4f4u), rs = RD32(0x7cda58u);
     if (mode <= 1 || tuning <= 0 || k > 7 || RD32(car + 0x1f0u) != k || rs == 2 || rs == 4 || !tuned_online()) return mode;
     uint32_t type = RD32(0x6fd3b8u);
@@ -363,11 +364,14 @@ static const char *cheat_names(uint32_t c) {
     return s[0] ? s : "none";
 }
 static uint32_t race_cheats;              /* the cheats on at any time in this race */
+extern int cheat_car(int k);              /* the player's cheat car online, -1 none (runtime/cheats.c) */
 static void lap_report(uint32_t car, int lap, uint32_t ticks) {
     uint32_t code = RD32(car + 0x1e4);
     int track = (int)RD32(RACE_TRACK), laps = (int)RD32(RACE_LAPS);
     int flags = (RD32(RACE_BACKWARD) ? 1 : 0) | (RD32(RACE_MIRRORED) ? 2 : 0) | (RD32(RACE_NIGHT) ? 4 : 0) | (RD32(RACE_WEATHER) ? 8 : 0) | (instant > 0 && !left_out(NO_INSTANT) ? 16 : 0);
     char cc[5] = {0}; memcpy(cc, &code, 4);
+    int go = cheat_car((int)RD32(car + 0x1f0));              /* a cheat car online: by its code, "go12" (its model is just a number) */
+    if (go >= 0) { snprintf(cc, sizeof cc, "go%02d", go); memcpy(&code, cc, 4); }
     for (int i = 0; i < 4; i++) if (cc[i] < 32 || cc[i] > 126) cc[i] = '?';
     if (race_cheats & CHEATS_UNFAIR) flags |= LAP_CHEAT;
     uint32_t slot = RD32(car + 0x1f0);
@@ -393,9 +397,13 @@ static void lap_report(uint32_t car, int lap, uint32_t ticks) {
                              tu[0], tu[1], tu[2], tu[3], tu[4], tu[5], tu[6], as);
 #endif
 }
+static uint32_t seen_car;                 /* the player's car lap_watch counts the laps of */
+/* a race's grid is filled (auto_grid): what was on in the race before doesn't count for this one's
+ * laps. The next race's car can be at the same address, with no lap driven in the race before */
+void laps_new_race(void) { seen_car = 0; race_cheats = 0; }
 static void lap_watch(void) {
     extern int net_local_car(void);
-    static uint32_t seen_car; static int done;             /* laps of seen_car already reported */
+    static int done;                                       /* laps of seen_car already reported */
     static uint32_t cheats_was;
     uint32_t cheats = RD32(CHEATS) & 0xffu;
     if (cheats != cheats_was) { rt_log("game: cheat codes on: %s", cheat_names(cheats)); cheats_was = cheats; }
@@ -403,6 +411,7 @@ static void lap_watch(void) {
     int me = net_local_car();
     if (me == -2) return;                                    /* online, own car not known yet */
     int slot = me >= 0 ? me : 0;
+    if (cheat_car(slot) >= 0) cheats |= 2;                   /* online it is the player's own, not in the game's byte */
     uint32_t car = 0;
     for (int k = 0; k < 8; k++) {
         uint32_t p = RD32(CAR_TABLE + 4u * (uint32_t)k);
@@ -579,6 +588,7 @@ void game_frame(void) {
     instant_steering();
     smart_gears();
     speedrun_tuning();
+    { extern void cheats_frame(void); cheats_frame(); }
     lap_watch();
     shake_watch();
     static int locked = -1;
