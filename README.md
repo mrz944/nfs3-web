@@ -329,7 +329,7 @@ bugs much easier to chase than in a browser.
 
 | Variable | Purpose |
 |---|---|
-| `RT_HEADLESS=1 RT_DUMP=N` | no window, write every Nth frame to `build/frames/` |
+| `RT_HEADLESS=1 RT_DUMP=N` | no window, write every Nth frame to `build/frames/` (`RT_DUMP_FROM=ms` starts later, `RT_DUMP_SIZE=1280x960` sets the size) |
 | `RT_INPUT="ms:KEY,ms:CLICK@x;y,…"` | scripted keyboard and mouse input |
 | `RT_VERBOSE=1..3` · `RT_TRACE=addr,…` | runtime log · trace lifted functions |
 | `RT_PROF=file` | sampling profiler (`tools/prof.py`) |

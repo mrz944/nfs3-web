@@ -422,6 +422,13 @@ static void apply_state(const GState *s, const GFrame *f) {
     else { glEnable(GL_BLEND); glBlendFuncSeparate(blend_gl(s->blend_src, 1), blend_gl(s->blend_dst, 0), blend_gl(s->blend_asrc, 1), blend_gl(s->blend_adst, 0)); }
     if (s->depth_mode) { glEnable(GL_DEPTH_TEST); glDepthFunc(cmp_gl[s->depth_func & 7]); glDepthMask(s->depth_mask ? GL_TRUE : GL_FALSE); }
     else { glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); }
+    /* Light added on top of what is there (headlights on the road, glows): the road's own polygons
+     * once more, cut differently, so their depths differ by a rounding here and there and the lit
+     * road had stripes. A little nearer, then; and its depth isn't kept, or it would hide the
+     * markings drawn on the road after it. */
+    static int light = 0; int l = s->depth_mode && !opaque && s->blend_dst == 4;
+    if (l) glDepthMask(GL_FALSE);
+    if (l != light) { light = l; if (l) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(-1, -16); } else glDisable(GL_POLYGON_OFFSET_FILL); }
     scissor(s->clip, f->h);
 }
 
