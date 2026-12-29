@@ -3,6 +3,10 @@
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
     { "date": "2026-12-29", "items": [
+      ["new", "Pedals with their own USB plug (Fanatec, MOZA, Simagic and others) now work as gas and brake, next to your wheel or controller."],
+      ["fixed", "Wheels and controllers: a headset, gear stick or button box could count as controller 1, and then your real one didn't drive. Wheels come first now, then controllers. If only a headset or the like is plugged in, the keyboard drives."],
+      ["fixed", "Wheels: pedals the browser first shows as 0 are now recognised. If gas and brake are swapped on your wheel, change them in the game's Options, under Controllers, and tell us which wheel you have."],
+      ["fixed", "The game's Controllers screen no longer freezes when a button is stuck or a gear stick is in gear."],
       ["new", "Rumble: your controller shakes hard when you hit a wall or a car, and softly in slides and on rough ground. Turn on Gamepads and wheels in Options; Rumble has its own switch there and is on by default. Firefox can't do it."],
       ["new", "Two more views on the camera key: roof and bumper, after the helicopter and in-car views. If you have played before, the game keeps your own cameras: add these two in the game's Options."],
       ["fixed", "Night races: the road in your headlights is lit smoothly. It had dark stripes and dots."],
