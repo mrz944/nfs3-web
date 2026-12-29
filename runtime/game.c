@@ -522,6 +522,19 @@ static void graphics_log(void) {
            RD32(0x6fbc30u), RD32(0x6fbc20u), RD32(0x6fbc24u), RD32(0x6fbc3cu), RD32(0x6fbc18u));
 }
 
+/* The camera key goes through up to four cameras, picked in Options (0 none, 1 in car, 2 bumper,
+ * 3 helicopter, 4 roof). From the factory only two are: helicopter and in car. Here the other two
+ * are the roof and the bumper. Only the factory settings: a player's saved ones stay theirs. */
+#define CAMERAS 0x6fbba8u                   /* four of them */
+#define CAMERA_NOW(p) (0x6fbbb8u + 4u * (uint32_t)(p))
+int game_default_cameras(CPU *c) {          /* in place of 0x472298 */
+    static const uint32_t cams[4] = {3, 1, 4, 2};
+    for (uint32_t i = 0; i < 4; i++) WR32(CAMERAS + 4u * i, cams[i]);
+    WR32(0x6fd1ccu, 1); WR32(CAMERA_NOW(0), 3); WR32(CAMERA_NOW(1), 3);
+    guest_call(c, 0x472300u, 0);
+    return 1;
+}
+
 void game_frame(void) {
     { extern void autopilot_frame(void); autopilot_frame(); }   /* the online race's menus (autopilot.c) */
     mode_label();
