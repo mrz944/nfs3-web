@@ -3,10 +3,15 @@
 Static recompilation of *Need for Speed III: Hot Pursuit* (PC, modern patch) to
 WebAssembly + WebGL, following the approach of nfsu2-web / NFSU2Recomp.
 
-The lifter runs on the host's `nfs3.exe`; generated C, the `.wasm` module and
-all game files are git-ignored. The server publishes the browser build and the
-configured game folder, including through public Tailscale Funnel. Browsers
-download the game data automatically and cache it in OPFS.
+The lifter runs on the host's `nfs3.exe` and three of its DLLs. The generated C, the
+`.wasm` module and all game files are git-ignored. The server publishes the browser
+build and the game files; browsers download the game data once and keep it in OPFS.
+
+- [Target binary](#target-binary-analyzed-2026-11-05)
+- [How it is built](#how-it-is-built)
+- [Online play](#online-play)
+- [Players, laps and replays](#players-laps-and-replays)
+- [Debugging](#debugging)
 
 ## Target binary (analyzed 2026-11-05)
 
@@ -24,7 +29,7 @@ download the game data automatically and cache it in OPFS.
 - **KERNEL32 (116):** files, heap, threads/events/critsec, TLS, file mapping, INI
   (`GetPrivateProfile*`), comm-port calls (serial play, which can be stubbed)
 - **USER32 (50):** window/message loop, `GetAsyncKeyState`, cursor, DDE (stub)
-- **WSOCK32 (25):** full BSD sockets (TCP + UDP). This is the game's own network play.
+- **WSOCK32 (25):** sockets: TCP/IP and IPX. This is the game's own network play; the browser build uses its IPX side.
 - **WINMM (7):** `timeSetEvent`/`timeGetTime` multimedia timers, `PlaySoundA`
 - **DINPUT (1):** `DirectInputCreateA` (COM, so the vtable gets emulated)
 - GDI32 (2), ADVAPI32 (4, registry), OLE32 (1), SHELL32 (1)
@@ -41,88 +46,104 @@ talloc tfree treset tupdate tupdaterect settexture
 drawpoint/line/tri/quad/sprite (+ strip / fan / mesh variants)
 ```
 
-Audio goes through `eacsnd.dll` (EA's sound library, which also needs a replacement).
+Audio goes through `eacsnd.dll`, EA's sound library, which plays through DirectSound.
 
-## Plan
+## How it is built
 
-1. **Lifter** (`tools/`, Python + Capstone + pefile). Walks every function
-   reachable from the entry point, exports, relocations and jump tables, and
-   emits C over an emulated CPU state (`ctx->eax`… flags, x87 FPU stack).
-   Guest memory is a flat linear array mapped at the PE's virtual addresses.
-2. **Runtime** (`runtime/`, C → wasm via wasi-sdk). Reimplements the 207
-   imports. Win32 threads run as Web Workers over a `SharedArrayBuffer`.
-3. **`thrash-webgl`.** A native implementation of the 45 thrash entry points
-   on WebGL2. This replaces Direct3D/Glide entirely; it's the main shortcut
-   compared with nfsu2-web, which had to emulate D3D9.
-4. **`eacsnd` replacement** on Web Audio (AudioWorklet).
-5. **Data loader.** The browser downloads the configured server game folder
-   into OPFS, and `CreateFileA` and friends read from it. A completion marker
-   prevents interrupted downloads from being mistaken for a ready game.
-   A local folder picker remains available when no server game folder is configured.
-6. **Online play.** The game already does multiplayer over WSOCK32
-   TCP/UDP. The runtime maps sockets onto WebRTC data channels (UDP-like,
-   unordered) plus WebSocket fallback, through a small signalling/relay server
-   with regional instances. The game's own netcode then runs over the internet
-   unchanged. Latency still depends on distance; regional relays keep it as
-   low as possible.
-7. **Deploy.** Static site (runtime, loader, thrash-webgl) plus a relay server
-   (Docker). Players supply `nfs3.exe` + data. For a public site, the
-   lift→compile step must run on the player's side, so EA's code is never
-   served from our host. A browser-side build pipeline is a later milestone.
-   Until then, the self-host build path works like nfsu2-web.
+`build.sh` lifts and makes the native Linux build, `build-web.sh` the browser build (Emscripten).
+Both compile the same generated C and the same runtime.
 
-OpenNFS (format parsers for FRD/COL/FCE/QFS/VIV) is a reference for the data
-formats and debugging tools, but the game logic comes from the recompiled exe.
+1. **Lifter** (`tools/lift.py`, with `discover.py` and `pe.py`; Python + Capstone). It walks every
+   function reachable from the entry point, exports, relocations and jump tables, and writes each
+   as a C function. Guest registers and flags are C locals there, so the compiler can optimise
+   them; the x87 stack is emulated. Guest memory is one flat array, mapped at the PE's virtual addresses. Each module gets a base of its own:
 
-## Status / bring-up notes (2026-11-05)
+   | Module | Functions | What it is |
+   |---|---|---|
+   | `nfs3.exe` | 6,347 | the game |
+   | `voodoo2a.dll` | 431 | EA's Voodoo2 thrash driver (`drivers/glide3x`), the one in use |
+   | `softtria.dll` | 466 | EA's software thrash driver, the first one that ran; a reference |
+   | `eacsnd.dll` | 229 | EA's sound library |
 
-The native Linux build of the recompiled game reaches the intro animation and the main menu.
+   The lifter also puts in the project's **hooks**: calls to the runtime at the start of chosen
+   functions (`HOOK_ENTRY`), a few reads that ask the runtime instead (`TUNE_READS`), and memory
+   fences where the game counts on x86's order of stores (`FENCE_BEFORE`), which ARM doesn't keep.
+2. **Runtime** (`runtime/`, C). The Windows API the game imports: files, threads, events, timers,
+   windows, registry, INI files, plus small DirectDraw, DirectSound and DirectInput. Win32 threads
+   are pthreads; in the browser those are Web Workers over a `SharedArrayBuffer`, so the server
+   sends the cross-origin isolation headers.
+3. **Graphics.** The recompiled Voodoo2 driver talks Glide 3 to `glide.c`, which keeps the Glide
+   state, emulates the texture memory and records each frame as draw batches. `gpu.c` replays the
+   newest complete frame with WebGL 2 (GLES 3 natively) on the display thread: the page's main
+   thread, from `requestAnimationFrame`. The game's thread never touches GL. Movies and other
+   DirectDraw pictures are shown as a texture.
+4. **Sound.** The recompiled `eacsnd.dll` mixes into DirectSound buffers (`dsound.c`), and an
+   AudioWorklet drains them. The worklet also wakes the game's 1 ms timers, since a browser on
+   Windows can't sleep for less than a 15.6 ms tick.
+5. **Files.** The page downloads the game folder from the server, or a gzip pack from R2 or another CDN, into
+   OPFS (`web/opfs.js`), which the runtime mounts for `CreateFileA` and friends. A completion marker
+   keeps an interrupted download from being taken for a ready game.
+   The runtime keeps the game's current folder (`SetCurrentDirectoryA`, `runtime/kernel32.c`).
+   Relative paths in the file calls start there. The game lists its saved replays, ghosts,
+   knockouts and tournaments after `SetCurrentDirectoryA(".\fedata\save\")`.
+6. **Input.** Keyboard, mouse, and controllers as DirectInput joysticks (the Gamepad API, polled every frame).
+   **Touch controls** (`web/main.js`): the thumb stick, tilt and buttons reach
+   the game as a controller (like a gamepad: steering on X, gas and brake on Y,
+   the rest as its default joystick buttons), and each also sends its key, since
+   the menus only listen to the keyboard. A finger on the picture is the mouse.
+7. **Changes to the game** (`runtime/game.c`): bonus cars and track unlocked, instant steering, the
+   smarter automatic gearbox, speedrun tuning. Each is explained there with the addresses it uses.
 
-- Lifted modules: `nfs3.exe` (6,347 functions), the game's own software renderer
-  `drivers/softtri/softtria.dll` (466), and `eacsnd.dll` (229, rebased 0x400000 → 0x61000000).
-  The software driver is the first rendering path: exact game-expected
-  behaviour, and later the reference for the native thrash→WebGL driver.
-- Runtime: KERNEL32/USER32/WINMM/etc. plus DirectDraw and DirectSound subsets
-  (`runtime/ddraw.c`, `runtime/dsound.c`). Frames are dumped as PPM for now.
-- Debugging: `RT_TRACE=<hex,...>` (lifted-function entry/return with Watcom
-  register args), `RT_TRACE_DUMP=1`, `RT_VERBOSE=2|3`, `RT_ALARM=<s>` under gdb,
-  and `./re <pe> dis|xref|func|str|export`.
+OpenNFS (format parsers for FRD/COL/FCE/QFS/VIV) is a reference for the data formats; the game
+logic comes from the recompiled exe.
 
-## Online play (2026-11-05)
+## Online play
 
-NFS3's **IPX** mode (LAN game browser) is used for online play. The game's own
-netcode is host-relayed lockstep. Every ~31 ms (32 Hz) each client sends its
-controller input (≈16-byte packet) to the host. The host bundles all players'
-inputs (≈43 bytes) and sends the bundle to everyone, and every machine
-simulates all cars from those inputs. The host's own input therefore takes
-effect at once, while a client's input needs one round trip to the host. That
-is why clients lagged on 1999-era internet links. Packets are tagged `0xEA` +
-`add`/`rsp`/`dat`/`ola`; `dat` packets carry the game's own sequence/ack bytes.
+Online play uses the game's **IPX** mode, its LAN game browser. A room on the server is a virtual
+LAN: `runtime/net.c` gives the game WSOCK32 IPX sockets, and the page carries the packets.
 
-- `runtime/net.c`: WSOCK32 IPX sockets (`AF_IPX`, `SOCK_DGRAM`) on a virtual
-  LAN. The 6-byte node address comes from the relay, broadcasts go to the whole
-  room, and SAP (socket 0x452) handles game discovery. TCP/IP mode is refused.
-- `web/relay.mjs` (mounted at `/net` by `serve.mjs`): rooms, node ids, WebRTC
-  signalling and packet relay. Rooms are created explicitly from the page,
-  with a name, an optional password (salted SHA-256, kept in memory only),
-  2–8 players and listed or unlisted. A room disappears when its last member
-  leaves. Clients that send `{t:'list'}` get the room browser (members, their
-  server ping, and racing yes/no) on every change and every 4 s. Native test
-  builds still create unlisted rooms on the fly with `RT_ROOM`.
-- Lobby (page, before Start): your name, the room browser with an estimated
-  ping (your round trip to the server plus the members' average), create and
-  join forms, and the room page with the members, their direct/relay status
-  and the best host. Players join the room before Start, so the WebRTC links
-  are already up when the game opens its sockets. There's also a raw TCP or Unix-socket endpoint
-  for native test builds (`--relay-tcp PORT|PATH`, `RT_NET=unix:PATH`).
-- `web/net.js`: browsers open WebRTC data channels to every room member and
-  fall back to the relay. The channels are UDP-like (unordered, no
-  retransmits). Each message repeats the previous two packets, so a lost
-  packet arrives with the next one (~31 ms) instead of after a resend round
-  trip. Members share their ping tables, and the badge names the **best host**:
-  the player whose worst round trip to anyone is smallest. Hosting matters
-  because the host's input counts at once and a client's after one round trip
-  to the host.
+### The game's own netcode
+
+Host-relayed lockstep, 32 steps a second. Each client sends its controls to the host (16 bytes),
+the host bundles everyone's (43 bytes) and sends the bundle to all, and every machine simulates all cars
+from those. A step runs only when everyone's controls for it are in, so one late packet stops
+every game, and a client's own press takes a round trip to the host.
+
+- Packets start with `0xEA` + `add`/`rsp`/`dat`/`ola`. A `dat` packet goes on with `fe`, payload length, seq,
+  ack, CRC-16 (BE), payload. A client's controls: `06 00` + steer, gas, brake, handbrake; a
+  bundle: `06` + 8 such blocks, player k in block k. CRC: reflected, poly 0xA001 (table at
+  0x566b54), init 0xFBEA, over the bytes from `fe` with the CRC bytes zero.
+- Cars: pointers at 0x5efac8, car k = player k, then the police, traffic and AI.
+- Node addresses (6 bytes) come from the relay, broadcasts go to the whole room, and SAP (socket
+  0x452) handles game discovery. The game's TCP/IP mode is refused.
+
+### Rooms, and how a race starts
+
+- `web/relay.mjs` (mounted at `/net` by `serve.mjs`) keeps the rooms: name, optional password (salted
+  SHA-256, in memory only), 2–8 players, listed or not. It also passes on WebRTC signalling, and the
+  packets of players without a direct link. **Quick Race** joins the fullest listed room that is
+  waiting, or opens one. A room takes only players on its own build of the game.
+  A dropped connection can resume its place for 20 s, and an owner who reloads the page is owner again within 90 s.
+- `web/lobby.mjs` keeps what a room says about its next race: the race settings and rules (`SPEC`),
+  each player's car and Ready, chat, countdown and host. `web/room.js` draws it.
+  - The countdown starts with 2 players ready: 20 s, 5 s more for each new Ready, 5 s once everyone is
+    ready. The owner can hold it or start at once.
+  - The host is the ready player whose slowest link to the others is the quickest, counting frame
+    rate and links that go through TURN or the server. The owner can pick someone instead.
+- `runtime/autopilot.c` then walks the game's own menus on every machine: the host's game creates the
+  session with the room's settings, the others' find and join it, and the race starts when all are
+  in. It calls the functions behind the buttons; no cursor, no clicks. A launch that hasn't become a race
+  after 2 minutes is called off.
+- After the race each game stays loaded and connected behind the page. The autopilot reads the
+  results out of it for the room, and takes it into the next race from there.
+
+### Links between the players
+
+- `web/net.js` opens a WebRTC data channel to every member and falls back to the relay. The channels
+  are UDP-like (unordered, no retransmits). Each message repeats the previous two packets, so a lost
+  one arrives with the next (~31 ms) instead of after a resend round trip.
+- `web/net-worker.js` (`?networker=1`, off by default) moves the packets off the page's main thread,
+  with rings in shared memory and its own socket to the relay.
 - ICE servers come from `/__ice` (`web/serve.mjs`). About a third of the direct
   links never came up (both players behind strict routers) and fell back to
   this server, far from many players. With a Cloudflare TURN key in
@@ -134,6 +155,85 @@ is why clients lagged on 1999-era internet links. Packets are tagged `0xEA` +
     addresses). A link that fails or isn't up after 20 s logs what ICE had:
     the candidate types, pairs and TURN errors. `?icetest` tries each STUN and
     TURN server on its own.
+- **Unsteady connections** (`LinkWatch` in `net.js`): every 2 s each page looks at the longest pause
+  between a player's packets in a race, and in the room at round trips well above their usual. After 3 bad looks of
+  the last 8, the room and a line in the race name whose connection it is. Being far apart
+  alone doesn't count.
+
+### Car states
+
+Each player's game is the authority for its own car, and the host's for the police, traffic and AI cars.
+About 30 times a second each one sends its cars' physics state (88 bytes from car+0x98: position,
+velocity, speed, orientation, spin; port 0x7ea5), and the others put it into theirs, moved ahead
+by how old it is. Small position errors are taken out bit by bit, so nothing jumps. With many computer cars, half of
+them go in each packet. `RT_NETSYNC=0` turns it all off.
+
+A player's own car takes the newest steering and pedals at every step, not the ones that made
+the round trip. Buttons (gear shifts) go through one by one, so no tap is lost. `RT_OWN_NEWEST=0`
+turns that off.
+
+### Smooth online (free running)
+
+The room's setting, on by default (`RT_FREE_RUN=1` natively): **no game waits for another.** The
+long comment in `runtime/net.c` has the details.
+
+- The race loop runs up to the step at 0x560104, which grows when every player's controls are
+  filed. Here each game files them all itself, 32 times a second on its own timer: its player's
+  newest, and the others' as last heard. In between states the cars move on under the game's own physics.
+- The states carry a tail for this: the player's controls, race clock and half step. A client keeps its clock
+  at the host's, one step more or less now and then; after a freeze of over half a second it catches
+  up at up to twice the speed.
+- The game's own packets go on at 8 a second, to keep its connection alive and its messages (pause, end
+  of the race) acknowledged.
+- A player who isn't heard for 1.5 s becomes a **ghost**: drawn see-through, touching no other
+  car. Heard again, it is solid as soon as no car is close.
+- The price: two games can disagree for a moment about where a car is, and each player's own
+  computer decides when that player crossed the line.
+
+### In step (Smooth online off)
+
+The game's own lockstep, with a **steady beat** (`RT_PACE=buffer_ms[:standin_ms]`, default 40:250,
+0 = off). The pacer hands the host's stream to the game a little behind the arrivals, through a
+jitter buffer that grows and shrinks. A late bundle is replaced by a stand-in made from the last
+one, and the real one is dropped when it comes. The game waits only when the host is silent for
+longer than the stand-in limit. The game sees the pacer's own numbering, and its acks are mapped back to the
+host's numbers. In two-player races both machines do it, with stand-ins only for lost packets.
+
+### Up to 16 cars, and the room's rules
+
+- The game's tables have room for 16 cars, but its online set-up stops at 8. `auto_grid`
+  (`runtime/autopilot.c`) fills in the police and traffic again as the room has it: at most 6
+  police, 7 traffic (4 in a pursuit) and 16 cars in all.
+- **Ghost players**: every game leaves out the contact between players' cars; police, traffic and AI cars
+  stay solid.
+- **AT+, tuning, instant steering**: where a room doesn't allow one, each player's own game leaves it
+  out (`game_rules`). The game itself drops tuning online. With Smooth online on, where each game drives its
+  own car, `TUNE_READS` lets it through for that car.
+
+### Pauses
+
+Coming back from a pause, the game waits up to 20 s for every player's answer. `net_wait_players` lets
+a player go at once whose page left the room, and in a Smooth online race one who has been silent
+for 6 s.
+
+### Runtime fixes that online play needed
+
+- `GetSystemMetrics(SM_NETWORK)` must be 1, or every network option is greyed out.
+- `closesocket` must wake threads blocked in `recvfrom`/`select`.
+- `WaitForMultipleObjects(bWaitAll)` must not consume auto-reset events early (this also fixed an
+  occasional start-up hang).
+
+### Tests
+
+- `node tools/lobbytest.mjs`: the rooms, against a relay of its own (joining, countdown, launch,
+  results, reconnects). About a minute.
+- `tools/nettest.sh`: two headless native games in one room.
+- Native games join a room through the relay's raw socket (`--relay-tcp PORT|PATH`, `RT_NET=unix:PATH`)
+  and race by themselves with `RT_AUTO=host|client`. `RT_NET_DELAY`, `RT_NET_JITTER`, `RT_NET_LOSS` and
+  `RT_NET_GAP` make the line bad; `RT_CARLOG` logs where each game has the cars.
+
+## Players, laps and replays
+
 - `web/players.mjs`: players without accounts. Every browser makes a player key: 8 words from
   the EFF short word list (`web/words.js`), kept in its storage. The server gets only a hash of
   the words, and gives the player a random public id. The same words on another device are the
@@ -143,6 +243,8 @@ is why clients lagged on 1999-era internet links. Packets are tagged `0xEA` +
   - Lap records (`web/laps.mjs`) and the most active players are one row per player, under the
     current name. Laps from before player keys count for the player who took that name, else
     stay one row per name.
+  - The boards: *Stock* (no assists, tuning or AT+), *Open* and *Cheats & Mods*, each for all cars or for
+    class A, B or C (`/__laps?cls=`).
   - The relay refuses a name another player owns.
   - Analytics events, play and connection logs, room logs and session logs carry the player id.
     `/__stats` has a Players section with a lookup, and `tools/players.mjs` does the same from
@@ -158,51 +260,10 @@ is why clients lagged on 1999-era internet links. Packets are tagged `0xEA` +
     board needs after an hour.
   - The boards link it (▶ replay), and the start page puts it into the game as a saved replay
     in `fedata/save` (Load › Replays).
-- The runtime keeps the game's current folder (`SetCurrentDirectoryA`, `runtime/kernel32.c`).
-  Relative paths in the file calls start there. The game lists its saved replays, ghosts,
-  knockouts and tournaments after `SetCurrentDirectoryA(".\fedata\save\")`.
-- Measured natively with `RT_NET_LOSS=10` (drop 10% of incoming packets): the
-  game's own protocol already resends a lost packet about one tick later, and
-  neither side's send rhythm ever paused for more than 33 ms. The remaining
-  client lag is the round trip itself, which is inherent to lockstep. Removing
-  it with rollback (snapshot the guest state, re-simulate on a misprediction)
-  isn't practical for a recompiled binary, so online play trades strict
-  lockstep for responsiveness (it's casual, not competitive):
-- **Smoother play** (`runtime/net.c`, `RT_NETSYNC=0` turns it off). A client
-  writes its newest controls into its own block of each bundle it receives, so
-  its car reacts at once in its own game. Its game and the host's then drive
-  that car differently, so each player's game is the authority for its own car
-  and the host's for the AI cars. About 30 times a second each one sends those
-  cars' physics state (88 bytes from car+0x98: position, velocity, speed,
-  orientation, spin; port 0x7ea5), and the others overwrite theirs. Small
-  position errors are blended out over a few updates. The host moves a client's
-  car ahead by half the round trip, measured from the game's own acks.
-  - Game packets (`\xEAdat`): `fe`, payload length, seq, ack, CRC-16 (BE),
-    payload. A client's controls: `06 00` + steer, gas, brake, handbrake; a
-    bundle: `06` + 8 such blocks, player k in block k. CRC: reflected, poly
-    0xA001 (table at 0x566b54), init 0xFBEA, over the bytes from `fe` with the
-    CRC bytes zero. A client learns its block from the acks.
-  - Cars: 8 pointers at 0x5efac8, car k = player k, then the AI.
-  - Measured natively (`RT_NET_DELAY`, `RT_CARLOG`): at an 80 ms round trip a
-    client's steering reaches its game after 34 ms instead of 137 ms; both games
-    keep the cars' paths within 0.3 m (95%).
-- **Steady beat** (`runtime/net.c`, `RT_PACE=buffer_ms[:standin_ms]`, default
-  40:250, 0 = off). A client's game advances only when the host's next bundle
-  arrives, so every late bundle froze it (in real races the longest gap in a
-  2 s window is over 150 ms a tenth of the time). The pacer hands the host's
-  stream to the game a little behind the arrivals, through a jitter buffer that
-  grows and shrinks. A late bundle is replaced by a stand-in made from the last
-  one, and the real one is dropped when it comes. The game only waits when the
-  host is silent longer than the stand-in limit. The game sees the pacer's own
-  numbering, and its acks are mapped back to the host's numbers.
-- **Touch controls** (`web/main.js`): the thumb stick, tilt and buttons reach
-  the game as a controller (like a gamepad: steering on X, gas and brake on Y,
-  the rest as its default joystick buttons), and each also sends its key, since
-  the menus only listen to the keyboard. A finger on the picture is the mouse.
-- Runtime fixes that online play needed: `GetSystemMetrics(SM_NETWORK)` must
-  be 1 (otherwise every network option is greyed out); `closesocket` must wake
-  threads blocked in `recvfrom`/`select`; `WaitForMultipleObjects(bWaitAll)`
-  must not consume auto-reset events early (this also fixed an occasional
-  start-up hang).
-- Test: `tools/nettest.sh` runs two headless native instances in one room.
-  Verified: lobby discovery, join, and a 2-player race with synchronised timers.
+
+## Debugging
+
+- `RT_TRACE=<hex,...>` (lifted-function entry/return with Watcom register args), `RT_TRACE_DUMP=1`,
+  `RT_VERBOSE=2|3`, `RT_ALARM=<s>` under gdb. The [README](README.md#native-build-and-debugging) lists the rest.
+- `./re <pe> dis|xref|func|str|export` looks things up in the original binaries.
+- `tools/prof.py` reads the sampling profiler's output (`RT_PROF=file`).
