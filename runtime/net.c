@@ -185,7 +185,7 @@ static double human_seen[CARS];             /* host: a client's state for this c
 #define HALF_STEP 0x7d36b0u               /* the race loop's next half step (64 a second) */
 #define SAMPLES(p) (0x7d5718u + 4u * (uint32_t)(p))   /* controls filed in player p's ring */
 static int free_run_on(void);
-static struct { double t; uint8_t ctl[4]; uint32_t samples, half; int running; uint8_t hears; } said[8];
+static struct { double t, moved /* when its race last went on */; uint8_t ctl[4]; uint32_t samples, half; int running; uint8_t hears; } said[8];
 static double fr_off; static int fr_off_ok; /* client: the host's clock less ours, in samples (smoothed) */
 static double fr_last;                    /* when this game filed its last sample */
 static double fr_from;                    /* and since when it has done so without a break (a pause isn't silence) */
@@ -321,6 +321,7 @@ static void sync_state_in(const uint8_t src[6], const uint8_t *d, int n) {
         uint32_t smp; memcpy(&smp, tail + 6, 4); memcpy(&half, tail + 10, 4);
         /* overtaken on the way by a newer one: nothing in it is news (a race started anew counts from 0 again) */
         if (now - said[from].t < 1.0 && said[from].half - half - 1u < 64u) { pthread_mutex_unlock(&sync_mu); return; }
+        if (half != said[from].half) said[from].moved = now;
         said[from].t = now; memcpy(said[from].ctl, tail + 2, 4); said[from].samples = smp; said[from].half = half; said[from].running = tail[1] & 1; said[from].hears = tail[1];
         if (am_host && from > 0) human_seen[from] = now;
         if (!am_host && from == 0 && said[0].running) {   /* the host's clock: where it is now against ours */
@@ -573,7 +574,9 @@ static uint8_t ghost[8]; static double ghost_near[8];      /* (the game's thread
 static void ghosts(int me, double now) {
     int on = free_race() && fr_running;
     for (int k = 0; k < 8; k++) {
-        double t = said[k].t > fr_plain_t[k] ? said[k].t : fr_plain_t[k]; if (t < fr_from) t = fr_from;
+        double t = said[k].t > fr_plain_t[k] ? said[k].t : fr_plain_t[k];
+        if (ghost[k] && said[k].t > 0) t = said[k].moved;      /* back only when its race goes on: from the results screen a game still sends its parked car for a while */
+        if (t < fr_from) t = fr_from;
         double silent = on && k != me && k < (int)RD32(0x6fd514u) && car_ptr(k) ? now - t : 0;
         if (silent > GHOST_S && !ghost[k]) { ghost[k] = 1; rt_log("net: player %d isn't heard: a ghost until it is", k); }
         else if (ghost[k] && silent <= GHOST_S && (!on || now - ghost_near[k] > 0.25)) { ghost[k] = 0; if (on) rt_log("net: player %d is back", k); }
@@ -617,8 +620,8 @@ int net_draw_car(CPU *c) {
  * menu was silent for 2.4 s). Nothing else: loading a race, players are silent and here.
  * 0x4e7630 is what the wait calls round and round; esi: the player it waits for. */
 #define GONE_S 6.0
-static int player_gone(uint32_t k, double now) {
-    uint32_t conn = RD32(0x7a21f0u + 4u * k); int gone = 0;
+static int conn_gone(uint32_t conn, double now) {               /* 1: its page left the room, 2: free running, and silent */
+    int gone = 0;
     if (conn < 0x400000u || conn + 0x6cu > GUEST_SIZE) return 0;
     pthread_mutex_lock(&sync_mu);
     for (int i = 0; i < peer_lat_n && !gone; i++) for (int o = 0; o <= 0x6c - 6; o++) if (!memcmp(G + conn + o, peer_lat[i].node, 6)) {     /* its address is in its connection */
@@ -628,15 +631,39 @@ static int player_gone(uint32_t k, double now) {
     pthread_mutex_unlock(&sync_mu);
     return gone;
 }
+/* The end of a race is the same wait (from 0x4c5560), 120 s long: the host for every player's
+ * answer, a player for the host's word, with the picture standing still. In step everyone's race
+ * ends at the same moment; free running each computer ends it for itself, and somebody may drive
+ * on for minutes (a host behind one slow player; a police player whose arrests the others' games
+ * don't have). So after END_WAIT_S this game goes on: the host drops who still drives (they see
+ * the host as gone, and race on), a player takes the host's word as given. Somebody who left the
+ * room isn't waited for at all. 26 players had closed the page here by 2026-12-29. */
+#define END_WAIT_S 3.0
+#define HOST_CONN 0x7a22e8u                                         /* a player's connection to the host */
 int net_wait_players(CPU *c) {
-    if (RD32(c->r[ESP]) != 0x4a6aceu || !sync_enabled()) return 0;
-    uint32_t bp = c->r[EBP], k = c->r[ESI], from = RD32(bp + 20);
-    if (from < 0x4c5883u || from >= 0x4c59b0u || k < 1 || k > 7) return 0;
-    int gone = player_gone(k, tnow());
-    if (!gone) return 0;
-    rt_log("net: player %u %s: the race goes on without it", k, gone == 1 ? "left the room in the pause" : "isn't heard any more");
+    uint32_t ret = RD32(c->r[ESP]), bp = c->r[EBP], k = c->r[ESI], from; double now;
+    if ((ret != 0x4a6aceu && ret != 0x4a6b9du) || !sync_enabled()) return 0;
+    from = RD32(bp + 20); now = tnow();
+    static double since, last;                                      /* the race's end: how long it has waited, for everyone together */
+    int end = from == 0x4c5573u;
+    if (end) { if (now - last > 0.5) since = now; last = now; }
+    int late = end && free_run_on() && now - since > END_WAIT_S;
+    if (ret == 0x4a6b9du) {                                         /* a player, waiting for the host */
+        if (!end) return 0;
+        int gone = conn_gone(HOST_CONN, now);
+        if (!gone && !late) return 0;
+        rt_log("net: my race is over, the host %s: no more waiting", gone == 1 ? "left the room" : gone ? "isn't heard any more" : "still drives");
+        if (gone) WR16(0x7a22dcu, 1);                               /* as when the connection is lost */
+        else WR16(0x7a229cu, (uint16_t)RD32(bp - 4));               /* the host's word */
+        return 1;
+    }
+    if (!(end || (from >= 0x4c5883u && from < 0x4c59b0u)) || k < 1 || k > 7) return 0;
+    int gone = conn_gone(RD32(0x7a21f0u + 4u * k), now);
+    if (!gone && !late) return 0;
+    if (end) rt_log("net: the race is over, player %u %s: no more waiting", k, gone == 1 ? "left the room" : gone ? "isn't heard any more" : "still drives");
+    else rt_log("net: player %u %s: the race goes on without it", k, gone == 1 ? "left the room in the pause" : "isn't heard any more");
     uint32_t save[8]; memcpy(save, c->r, sizeof save);
-    c->r[EAX] = k; PUSH32(RET_SENTINEL); call_indirect(c, 0x49ecf0u);      /* the game's own way to drop a player, as after the 20 s */
+    c->r[EAX] = k; PUSH32(RET_SENTINEL); call_indirect(c, 0x49ecf0u);      /* the game's own way to drop a player, as after its own wait */
     memcpy(c->r, save, sizeof save);
     WR16(0x7a22bau + 2u * k, (uint16_t)RD32(bp - 4));                       /* and its answer, so the wait is over (it clears it) */
     return 1;

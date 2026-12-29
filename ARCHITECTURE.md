@@ -187,6 +187,9 @@ long comment in `runtime/net.c` has the details.
   of the race) acknowledged.
 - A player who isn't heard for 1.5 s becomes a **ghost**: drawn see-through, touching no other
   car. Heard again, it is solid as soon as no car is close.
+- The race ends on each computer by itself. The game used to wait there for everybody, up to two
+  minutes, with a standing picture; now it goes on after 3 seconds, and those still driving see
+  the player as a ghost.
 - The price: two games can disagree for a moment about where a car is, and each player's own
   computer decides when that player crossed the line.
 
