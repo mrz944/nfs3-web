@@ -3,6 +3,8 @@
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
     { "date": "2026-12-29", "items": [
+      ["new", "Online rooms: a Cheat codes box for the room's owner. GOFAST makes every player's car much faster."],
+      ["new", "Online rooms: cheat cars, the game's GO00 to GO20 codes. Everyone picks their own (school bus, taxi, old pickup, police cars and more), or the owner puts all players in the same one. The room list shows which rooms have cheats on, and those laps count on the Cheats & Mods boards."],
       ["new", "Pedals with their own USB plug (Fanatec, MOZA, Simagic and others) now work as gas and brake, next to your wheel or controller."],
       ["fixed", "Wheels and controllers: a headset, gear stick or button box could count as controller 1, and then your real one didn't drive. Wheels come first now, then controllers. If only a headset or the like is plugged in, the keyboard drives."],
       ["fixed", "Wheels: pedals the browser first shows as 0 are now recognised. If gas and brake are swapped on your wheel, change them in the game's Options, under Controllers, and tell us which wheel you have."],
