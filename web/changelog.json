@@ -3,6 +3,10 @@
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
     { "date": "2026-12-29", "items": [
+      ["new", "Rumble: your controller shakes hard when you hit a wall or a car, and softly in slides and on rough ground. Turn on Gamepads and wheels in Options; Rumble has its own switch there and is on by default. Firefox can't do it."],
+      ["new", "Two more views on the camera key: roof and bumper, after the helicopter and in-car views. If you have played before, the game keeps your own cameras: add these two in the game's Options."],
+      ["fixed", "Night races: the road in your headlights is lit smoothly. It had dark stripes and dots."],
+      ["fixed", "The number pad and keys like . , - and / now work in the game, so you can use them for your controls."],
       ["fixed", "Online races: when the race was over for you while others were still driving, the picture could stand still for up to two minutes. With Smooth online on (it is by default), you now get your results after 3 seconds at most and go back to the room. The others drive on to the finish and see your car as a ghost."]
     ] },
     { "date": "2026-12-28", "items": [
