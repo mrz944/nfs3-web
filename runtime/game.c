@@ -535,6 +535,43 @@ int game_default_cameras(CPU *c) {          /* in place of 0x472298 */
     return 1;
 }
 
+/* What a controller's motors should do, from how the player's car moves (64 steps a second):
+ * hard for what hits it, soft for what runs through the wheels (a slide, rough ground). The peaks
+ * since the page last asked (web/main.js padBuzz). Nothing in menus, a pause or a replay. */
+static volatile float shake_hard, shake_soft;
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EMSCRIPTEN_KEEPALIVE double *rt_rumble(void) { static double o[2]; o[0] = shake_hard; o[1] = shake_soft; shake_hard = shake_soft = 0; return o; }
+#endif
+static void shake_watch(void) {
+    extern int net_local_car(void);
+    static uint32_t car, was; static float v[3]; static int good;
+    uint32_t step = RD32(0x7d36b0u), rs = RD32(REPLAY_STATE), p = 0; int me = net_local_car(), n = (int)(step - was);
+    if (!n) return;
+    was = step;
+    for (int k = 0; k < 8 && !p && me != -2; k++) {
+        uint32_t q = RD32(CAR_TABLE + 4u * (uint32_t)k);
+        if (q >= 0x400000u && q < GUEST_SIZE - 0x1000u && (int)RD32(q + 0x1f0) == (me >= 0 ? me : 0)) p = q;
+    }
+    if (!p || p != car || rs == 2 || rs == 4 || n < 0 || n > 8) { car = p; good = 0; return; }
+    float w[3], d[3], t = (float)n / 64.0f;
+    for (int i = 0; i < 3; i++) { w[i] = rdf(p + 0xa4u + 4u * (uint32_t)i); d[i] = (w[i] - v[i]) / t; v[i] = w[i]; }
+    if (good < 2) { good++; return; }
+    float speed = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]), ahead = rdf(p + 0x5a4), hit = sqrtf(d[0] * d[0] + d[2] * d[2]), bump = fabsf(d[1]);
+    float slide = speed > fabsf(ahead) ? sqrtf(speed * speed - ahead * ahead) : 0;
+    static int lg = -1; if (lg < 0) lg = getenv("RT_RUMBLE_LOG") != NULL;
+    /* m/s2 along the road and up: a clean lap stays under 45 and 105, walls and cars are 120 to 600,
+     * a hard landing 200 to 280; sideways, fast corners reach 4 m/s without sliding */
+#define PART(x, from, over) ((x) <= (from) ? 0 : (x) >= (from) + (over) ? 1.0f : ((x) - (from)) / (over))
+    float a = hit > 60 ? 0.35f + 0.65f * PART(hit, 60, 400) : 0, b = bump > 110 ? 0.3f + 0.5f * PART(bump, 110, 200) : 0;
+    float soft = speed < 2 ? 0 : 0.5f * PART(slide, 4.2f, 8) + 0.5f * PART(bump, 45, 150);
+    if (b > a) a = b;
+    if (soft > 0.6f) soft = 0.6f;
+    if (a > shake_hard) shake_hard = a;
+    if (soft > shake_soft) shake_soft = soft;
+    if (lg) rt_log("rumble %u: %.1f m/s, hit %.1f, bump %.1f, slide %.2f -> hard %.2f soft %.2f", step, speed, hit, bump, slide, a, soft);
+}
+
 void game_frame(void) {
     { extern void autopilot_frame(void); autopilot_frame(); }   /* the online race's menus (autopilot.c) */
     mode_label();
@@ -543,6 +580,7 @@ void game_frame(void) {
     smart_gears();
     speedrun_tuning();
     lap_watch();
+    shake_watch();
     static int locked = -1;
     if (locked < 0) { locked = getenv("RT_LOCKED") && atoi(getenv("RT_LOCKED")); if (!locked) rt_log("game: everything unlocked (bonus cars and Empire City)"); }
     if (locked) return;

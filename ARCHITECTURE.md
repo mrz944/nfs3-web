@@ -87,6 +87,8 @@ Both compile the same generated C and the same runtime.
    Relative paths in the file calls start there. The game lists its saved replays, ghosts,
    knockouts and tournaments after `SetCurrentDirectoryA(".\fedata\save\")`.
 6. **Input.** Keyboard, mouse, and controllers as DirectInput joysticks (the Gamepad API, polled every frame).
+   **Rumble:** the game itself has none here. `shake_watch` (`runtime/game.c`) works out from the player's
+   car's motion how hard it was hit and how much it slides, and the page plays that on the controller (`padBuzz`).
    **Touch controls** (`web/main.js`): the thumb stick, tilt and buttons reach
    the game as a controller (like a gamepad: steering on X, gas and brake on Y,
    the rest as its default joystick buttons), and each also sends its key, since

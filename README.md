@@ -97,7 +97,7 @@ from the first race, set in the game's own "awarded" flags (`runtime/game.c`; `R
 keeps the original locks). Gamepads and wheels work as DirectInput joysticks.
 
 **Options.** The page's *Options* screen (kept in the browser) covers fullscreen, gamepads and wheels,
-volume, touch controls, resolutions, sharpness, intro movies, an fps counter and unlocks. Three extras
+rumble, volume, touch controls, resolutions, sharpness, intro movies, an fps counter and unlocks. Three extras
 change how a car drives. All are off by default, and laps driven with them carry a tag:
 
 | Extra | Tag | What it does |

@@ -526,7 +526,7 @@ async function writeBytes(dir, name, bytes) { await writeFile(dir, name, exact(b
 // (RT_LOCKED, game.c), instant steering (RT_INSTANT_STEER, game.c), the smarter automatic gearbox
 // (RT_SMART_GEARS, game.c), speedrun tuning (RT_TUNING, game.c), controllers, volume and the
 // touch controls (setupTouch: steering, size, side, gear buttons; on phones and tablets only).
-const SETTINGS_DEFAULT = { fullscreen: false, fps: false, movies: false, unlock: true, instant: false, gears: false, tuning: false, pads: false, screen: '1920x1080', quality: '1', volume: 100,
+const SETTINGS_DEFAULT = { fullscreen: false, fps: false, movies: false, unlock: true, instant: false, gears: false, tuning: false, pads: false, rumble: true, screen: '1920x1080', quality: '1', volume: 100,
   touchSteer: 'buttons', touchSize: 'auto', touchSwap: false, touchGears: false };
 const settings = { ...SETTINGS_DEFAULT };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('nfs3.settings') || '{}')); } catch {}
@@ -1141,6 +1141,16 @@ function writePads(mod, key) {
     }
   }
 }
+// player 1's controller shakes in crashes, slides and on rough ground: the game says how much
+// (rt_rumble in runtime/game.c), at most every 60 ms
+let buzzed = 0;
+function padBuzz(mod) {
+  const now = performance.now(); if (!settings.rumble || touchPad.on || document.hidden || now - buzzed < 60) return;
+  const m = padList()[0]?.vibrationActuator; if (!m?.playEffect || !mod._rt_rumble) return;
+  buzzed = now;
+  const r = mod._rt_rumble() >> 3, strongMagnitude = mod.HEAPF64[r], weakMagnitude = mod.HEAPF64[r + 1];
+  if (strongMagnitude > 0.03 || weakMagnitude > 0.05) m.playEffect('dual-rumble', { duration: 70 + Math.round(180 * strongMagnitude), strongMagnitude, weakMagnitude })?.catch?.(() => {});
+}
 // start page: say which controller the game will get (or how to make it show up)
 function watchPads() {
   const el = $('pad'); if (!el || !navigator.getGamepads) return;
@@ -1472,7 +1482,7 @@ async function start() {
   cover.hidden = false;
   const canvas = $('canvas');
   const key = attachInput(mod, canvas);
-  setInterval(() => { if (!parked) writePads(mod, key); }, 8);    // ~120 Hz, also with the tab in the background; none while parked
+  setInterval(() => { if (!parked) { writePads(mod, key); padBuzz(mod); } }, 8);    // ~120 Hz, also with the tab in the background; none while parked
   startAudio(mod).catch((e) => log('audio unavailable:', e.message || e));
 
   let fpsN = 0, fpsT = performance.now(), first = true, stalled = false, lastFresh = performance.now();
