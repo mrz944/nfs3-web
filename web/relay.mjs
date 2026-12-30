@@ -81,11 +81,13 @@ let players = null;
 export function setPlayers(x) { players = x; }
 
 // racing time per player (for the start page's board): one line per finished game session
-let playLog = null;
-export function setPlayLog(dir) { mkdirSync(dir, { recursive: true }); playLog = dir; }
+let playLog = null, onPlay = null;
+export function setPlayLog(dir, told = null) { mkdirSync(dir, { recursive: true }); playLog = dir; onPlay = told; }
 function logPlay(name, secs, p) {
   if (!playLog || secs < 20) return;
-  try { appendFileSync(join(playLog, `play-${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify({ t: Date.now(), n: name, ...(p ? { p } : {}), s: Math.round(secs) }) + '\n'); } catch {}
+  const r = { t: Date.now(), n: name, ...(p ? { p } : {}), s: Math.round(secs) };
+  try { appendFileSync(join(playLog, `play-${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify(r) + '\n'); } catch {}
+  onPlay?.(r);
 }
 // room members' connections: why each one closed, resumes, places given up (net-*.jsonl next
 // to the play log), to tell a player's network from this server when someone was cut off
@@ -596,6 +598,11 @@ export function listenRaw(port, host = '127.0.0.1') {
 
 export function roomStats() {
   return [...rooms.values()].map(roomInfo);
+}
+
+// for the Stats screen (usage.mjs): who is in an online game right now, and since when
+export function liveGames() {
+  return [...rooms.values()].flatMap((r) => [...r.members.values()].filter((c) => c.state === 'game' && c.gameSince).map((c) => ({ n: c.name, p: c.p, since: c.gameSince })));
 }
 
 // for the start page (/__live): who is around right now. Names only from listed rooms;

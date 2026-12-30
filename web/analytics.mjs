@@ -30,7 +30,7 @@ export function browserOf(ua = '') {
   return { browser: name, version: m ? Number(m[2]) : 0, os };
 }
 
-export function createAnalytics(dir, { player = () => null } = {}) {
+export function createAnalytics(dir, { player = () => null, onEvent = null } = {}) {
   mkdirSync(dir, { recursive: true });
   const fileFor = (d = new Date()) => join(dir, `events-${d.toISOString().slice(0, 7)}.jsonl`);
 
@@ -53,6 +53,7 @@ export function createAnalytics(dir, { player = () => null } = {}) {
       if (p) rec.p = p;
       if (e.e === 'view') Object.assign(rec.d, browserOf(req.headers['user-agent']));
       try { appendFileSync(fileFor(), JSON.stringify(rec) + '\n'); } catch (err) { console.log('[analytics] write failed:', err.message); }
+      onEvent?.(rec);
     });
   }
 

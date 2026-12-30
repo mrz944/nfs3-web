@@ -2651,9 +2651,14 @@ function setupPlayer() {
 }
 
 // The page's screens (index.html, .screen): one at a time, picked by the address (#play,
-// #online, #records, #options, #about; #room=code is the online screen), like the game's menus.
-const SCREENS = ['play', 'online', 'records', 'options', 'about'];
-let screenNow = '';
+// #online, #records, #stats, #options, #about; #room=code is the online screen), like the game's menus.
+const SCREENS = ['play', 'online', 'records', 'stats', 'options', 'about'];
+let screenNow = '', stats = null;
+// Stats (stats.js) comes when it is first opened, and gets fresh numbers each time
+function openStats() {
+  stats ||= import('./stats.js').then((m) => m.setupStats({ el, isOpen: () => screenNow === 'stats' && !document.hidden }));
+  stats.then((s) => s.refresh()).catch((e) => { stats = null; log('stats:', e.message); $('st-msg').textContent = 'The stats didn\'t load. Reload the page to try again.'; });
+}
 function showScreen(name, user = false) {
   if (!SCREENS.includes(name)) name = 'play';
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.dataset.screen !== name;
@@ -2664,6 +2669,7 @@ function showScreen(name, user = false) {
   }
   if (name !== screenNow) {
     screenNow = name;
+    if (name === 'stats') openStats();
     if (user) { scrollTo({ top: 0 }); document.querySelector(`.screen[data-screen="${name}"] h2`)?.setAttribute('tabindex', '-1'); document.querySelector(`.screen[data-screen="${name}"] h2`)?.focus({ preventScroll: true }); }
   }
 }

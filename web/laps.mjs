@@ -304,5 +304,10 @@ export function createLaps(dir, players) {
     return out;
   }
   const changed = () => { json = null; cache = null; };     // a replay came or went
-  return Object.assign(api, { handlePost, handleGet, lapsOf, owner, lapsOfRace, bestRaces, changed, cheated, carSetup, cheatOf: (race) => cheats.get(race) });
+  // usage.mjs: the laps since a time, without those of a replay
+  function lapsSince(t) {
+    let i = laps.length; while (i && laps[i - 1].t >= t) i--;
+    return laps.slice(i).filter((r) => !copies.has(r.race));
+  }
+  return Object.assign(api, { lapsSince, handlePost, handleGet, lapsOf, owner, lapsOfRace, bestRaces, changed, cheated, carSetup, cheatOf: (race) => cheats.get(race) });
 }

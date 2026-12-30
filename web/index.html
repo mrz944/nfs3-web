@@ -579,6 +579,23 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   @media (max-width: 760px) { #laps-list .c { white-space: normal; line-height: 1.6; } #laps-list .c .ltag:first-of-type { margin-left: 4px; } }   /* phones: the tags and the replay link wrap, not cut off */
   #laps-list li.me .n { color: var(--gold); }
   #laps-list .rpl { margin-left: 8px; color: var(--gold); text-decoration: none; white-space: nowrap; } #laps-list .rpl:hover { text-decoration: underline; }
+  /* Stats (stats.js): columns, online at the bottom, solo on top */
+  #stats { --on: #c98f00; --solo: #4f78ee; } #st-msg { margin: 0; }
+  .stkey { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 12px; } .stkey #st-all { margin-right: auto; } .stkey i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+  #stats i.on { background: var(--on); } #stats i.solo { background: var(--solo); }
+  .stplot { margin: 14px 0 0; } .stplot figcaption { font: 400 16px/1.2 var(--px); color: #fff; text-transform: uppercase; } .stplot small { font: 400 11px/1 var(--ui); color: var(--muted); text-transform: none; }
+  .stbox { position: relative; height: 170px; margin: 24px 0 26px 34px; touch-action: pan-y; } .stbox:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+  .stg { position: absolute; left: 0; right: 0; height: 1px; background: #1c2c80; } .stg span { position: absolute; right: 100%; bottom: -7px; padding-right: 8px; font: 11px/14px var(--ui); font-variant-numeric: tabular-nums; color: var(--muted); }
+  .stcols { position: absolute; inset: 0; display: flex; } .stc { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center; }
+  .stb { position: relative; width: calc(100% - 2px); max-width: 24px; display: flex; flex-direction: column; gap: 2px; } .stb i { flex: 1 1 0; min-height: 2px; } .stc.now .stb i { opacity: .6; }
+  .stc.hit { background: rgba(140, 170, 255, .14); } .stc.hit .stb i { filter: brightness(1.25); }
+  .stb b { position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%); font: 700 11px/1 var(--ui); color: #fff; }
+  .stx { position: absolute; top: calc(100% + 7px); left: 50%; transform: translateX(-50%); font: 11px/1 var(--ui); color: var(--muted); white-space: nowrap; }
+  .sttip { position: absolute; z-index: 2; bottom: calc(100% + 20px); transform: translateX(-50%); padding: 7px 10px; background: #010624; box-shadow: inset 0 0 0 2px #34489c; font: 12px/1.5 var(--ui); color: var(--muted); white-space: nowrap; pointer-events: none; }
+  .sttip .stt { color: var(--text); } .sttip b { color: #fff; } .sttip i { display: inline-block; width: 10px; height: 3px; margin-right: 6px; vertical-align: 3px; }
+  #st-table { border-collapse: collapse; width: 100%; margin-top: 8px; font: 12px/1.4 var(--ui); font-variant-numeric: tabular-nums; } #st-table th, #st-table td { padding: 4px 8px; text-align: right; border-top: 1px solid #1a2a7c; } #st-table th { color: var(--gold); font-weight: 700; } #st-table :is(th, td):first-child { text-align: left; white-space: nowrap; }
+  @media (max-width: 760px) { .stbox { height: 150px; margin-left: 30px; } .stx.wide, #stats .leds .w { display: none; } #st-table { font-size: 11px; } #st-table :is(th, td) { padding: 4px 5px; } #st-table :is(th, td):first-child { white-space: normal; } }
+  @media (max-width: 360px) { nav.menu [data-go] .s { font-size: 9px; letter-spacing: 0; } }
   #laps-note { margin: 8px 0 0; color: var(--ok); } #laps-note a { color: var(--gold); }
   .ltag { display: inline-block; font-size: 10px; line-height: 1.3; padding: 0 4px; margin-left: 4px; background: #24348a; color: #c8d2ff; vertical-align: 1px; }
   .lapnote { font-size: 11px; margin-top: 8px !important; }
@@ -658,6 +675,7 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
       <a class="mbtn" href="#play" data-go="play"><i class="ico" aria-hidden="true"><svg viewBox="0 0 12 12"><path fill-rule="evenodd" d="M3 1h2v1h2v1h2v1h1v1h1v2h-1v1H9v1H7v1H5v1H3z"/></svg></i><span class="l">Play</span><span class="s">Play</span></a>
       <a class="mbtn" href="#online" data-go="online"><i class="ico" aria-hidden="true"><svg viewBox="0 0 12 12"><path fill-rule="evenodd" d="M2 1h1v10H2zM3 1h2v2H3zM7 1h2v2H7zM5 3h2v2H5zM9 3h2v2H9zM3 5h2v2H3zM7 5h2v2H7z"/></svg></i><span class="l">Play Online</span><span class="s">Online</span></a>
       <a class="mbtn" href="#records" data-go="records"><i class="ico" aria-hidden="true"><svg viewBox="0 0 12 12"><path fill-rule="evenodd" d="M3 1h6v1h2v3h-1v1H9v1H8v1H7v2h2v1H3v-1h2V8H4V7H3V6H2V5H1V2h2zM2 3v2h1V3zM9 3v2h1V3z"/></svg></i><span class="l">Lap Records</span><span class="s">Records</span></a>
+      <a class="mbtn" href="#stats" data-go="stats"><i class="ico" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M1 7h2v4H1zM5 4h2v7H5zM9 1h2v10H9z"/></svg></i><span class="l">Stats</span><span class="s">Stats</span></a>
       <a class="mbtn" href="#options" data-go="options"><i class="ico" aria-hidden="true"><svg viewBox="0 0 12 12"><path fill-rule="evenodd" d="M1 2h10v1H1zM7 1h2v3H7zM1 6h10v1H1zM3 5h2v3H3zM1 10h10v1H1zM8 9h2v3H8z"/></svg></i><span class="l">Options</span><span class="s">Options</span></a>
       <a class="mbtn" href="#about" data-go="about"><i class="ico" aria-hidden="true"><svg viewBox="0 0 12 12"><path fill-rule="evenodd" d="M1 5h2v2H1zM5 5h2v2H5zM9 5h2v2H9z"/></svg></i><span class="l">About</span><span class="s">More</span></a>
       <a class="mbtn" id="changelog-open" href="#changelog">What's New… <i class="clnew">new</i></a>
@@ -847,6 +865,29 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
                 <div id="top-tabs" class="tabs"><button data-w="24h">24h</button><button data-w="7d" class="on">7 days</button><button data-w="all">All</button></div></div>
               <ol id="top-list"></ol>
             </div>
+          </div>
+        </div>
+      </section>
+      </section>
+      <section class="screen" data-screen="stats" aria-label="Stats" hidden>
+      <section class="panel" id="stats">
+        <div class="ph"><h2>Stats</h2></div>
+        <div class="pb">
+          <div id="st-range" class="tabs big" role="group" aria-label="Time"><button data-r="h24" class="on" aria-pressed="true">24 hours</button><button data-r="d7" aria-pressed="false">7 days</button></div>
+          <p id="st-msg" class="muted">Loading…</p>
+          <div id="st-body" hidden>
+            <div class="leds">
+              <span><span class="counter" id="st-n-players"></span>players</span>
+              <span><span class="counter" id="st-n-online"></span><span>online<span class="w"> players</span></span></span>
+              <span><span class="counter" id="st-n-races"></span>races</span>
+            </div>
+            <p class="stkey muted"><span id="st-all"></span><span><i class="on"></i>Online</span><span><i class="solo"></i>Solo</span></p>
+            <figure class="stplot" id="st-players"><figcaption>Players <small></small></figcaption><div class="stbox" role="img" tabindex="0"></div></figure>
+            <figure class="stplot" id="st-races"><figcaption>Races <small></small></figcaption><div class="stbox" role="img" tabindex="0"></div></figure>
+            <details class="lapnote muted"><summary>All the numbers in a table</summary><div class="tablewrap"><table id="st-table"></table></div></details>
+            <details class="lapnote muted"><summary>What is counted?</summary>
+              <b>Players</b>: everyone who had the game running, each person once per column and once in the total. <b>Online players</b>: the ones who were in an online race; someone who also drove alone counts as online.
+              <b>Races</b>: every race in which somebody finished a lap, counted where it began. An online race counts once, however many drove in it. Times are yours, and the last column isn't over yet.</details>
           </div>
         </div>
       </section>

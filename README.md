@@ -288,7 +288,7 @@ The server keeps its data in `build/`, on your machine only:
 | Folder | What's in it |
 |---|---|
 | `clientlogs/` | page logs per session, room logs |
-| `analytics/` | cookie-free analytics, summary at `/__stats` |
+| `analytics/` | cookie-free analytics, summary at `/__stats`; the Stats screen's plots (`web/usage.mjs`) come from it and the laps |
 | `laps/` · `replays/` | lap records · their replays (gzipped) |
 | `players/` | players (hashed keys, names) and which sessions were whose |
 | `push/` | Web Push keys and subscriptions |

@@ -20,13 +20,14 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, createReadStream, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clientIp, countTurnedAway, notOurPage, handleUpgrade, misses, listenRaw, liveSummary, onRoomCreated, servedBuild, roomStats, setPlayers, setPlayLog, listedRooms } from './relay.mjs';
+import { clientIp, countTurnedAway, notOurPage, handleUpgrade, misses, listenRaw, liveGames, liveSummary, onRoomCreated, servedBuild, roomStats, setPlayers, setPlayLog, listedRooms } from './relay.mjs';
 import { createPush, dailyRace } from './push.mjs';
 import { createAlerts } from './discord.mjs';
 import { createAnalytics } from './analytics.mjs';
 import { createLaps } from './laps.mjs';
 import { createPlayers, foldName } from './players.mjs';
 import { playersSection } from './player-stats.mjs';
+import { createUsage } from './usage.mjs';
 import { createReplays } from './replays.mjs';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)));
@@ -203,7 +204,7 @@ function version() {
 }
 function versioned(text) {
   const v = version();
-  return text.replace(/(["'])(\.\/)?(main\.js|mods\.js|net\.js|room\.js|net-worker\.js|audio-worklet\.js|opfs\.js|opfs-writer\.js|replay-watch\.js|dist\/nfs3\.js|nfs3\.js|nfs3\.wasm)\1/g, (m, q, dot, f) => `${q}${dot || ''}${f}?v=${v}${q}`);
+  return text.replace(/(["'])(\.\/)?(main\.js|mods\.js|net\.js|room\.js|net-worker\.js|audio-worklet\.js|opfs\.js|opfs-writer\.js|replay-watch\.js|stats\.js|dist\/nfs3\.js|nfs3\.js|nfs3\.wasm)\1/g, (m, q, dot, f) => `${q}${dot || ''}${f}?v=${v}${q}`);
 }
 
 // players (players.mjs): a name, its laps and its logs, tied to the page's player key
@@ -212,12 +213,14 @@ setPlayers(players);
 
 // page analytics (analytics.mjs): events in build/analytics/, summary at /__stats; an event
 // that comes with a player key is stored with that player's id
-const analytics = createAnalytics(join(data, 'analytics'), { player: (k) => players.idOfToken(k) });
+const analytics = createAnalytics(join(data, 'analytics'), { player: (k) => players.idOfToken(k), onEvent: (r) => usage.event(r) });
 const playDir = join(data, 'analytics');
-setPlayLog(playDir);
+setPlayLog(playDir, (r) => usage.play(r));
 
 // lap records (laps.mjs): POST /__lap from the game page, GET /__laps for the start page
 const laps = createLaps(join(data, 'laps'), players);
+// the Stats screen's plots (usage.mjs): GET /__usage
+const usage = createUsage(playDir, { lapsSince: laps.lapsSince, liveGames, resolve: players.resolve });
 // replays of the races the best laps were driven in (replays.mjs): POST /__replay, GET /__replay/<race>.rp3
 const replays = createReplays(join(data, 'replays'), { players, laps });
 const playersStats = playersSection({ players, laps, playDir, logDir, sessionsDir: join(data, 'players') });
@@ -328,6 +331,7 @@ const server = createServer((req, res) => {
   if (['/__me', '/__name', '/__merge', '/__forget'].includes(url.pathname)) { players.handle(req, res, url); return; }
   if (req.method === 'POST' && url.pathname === '/__log') { clientLog(req, res); return; }
   if (url.pathname === '/__live') { live(res); return; }
+  if (url.pathname === '/__usage') { usage.handle(req, res); return; }
   if (url.pathname === '/__ice') { ice(req, res); return; }
   if (req.method === 'POST' && url.pathname === '/__lap') { laps.handlePost(req, res); return; }
   if (url.pathname === '/__laps') { laps.handleGet(req, res); return; }
