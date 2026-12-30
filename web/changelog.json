@@ -5,6 +5,7 @@
     { "date": "2026-12-30", "items": [
       ["new", "Stats: a new tab with players, online players and races, hour by hour over the last 24 hours and day by day over the last 7."],
       ["improved", "Online rooms: the cheat cars now have their real names, like Volvo 850 (GO15) or GMC B-Series School Bus (GO12)."],
+      ["improved", "Lap records: solo laps driven with cheat codes or a cheat car now get a ▶ replay link too, on the Cheats & Mods boards. Only for new races."],
       ["fixed", "Player Car screen: on one PC the game froze as this screen opened. If drawing the car goes wrong now, the game leaves that part out and carries on."],
       ["fixed", "After an update, an old tab could open with buttons that did nothing. The page now loads itself again, once, and works."]
     ] },
