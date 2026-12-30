@@ -7,7 +7,10 @@
       ["improved", "Online rooms: the cheat cars now have their real names, like Volvo 850 (GO15) or GMC B-Series School Bus (GO12)."],
       ["improved", "Lap records: solo laps driven with cheat codes or a cheat car now get a ▶ replay link too, on the Cheats & Mods boards. Only for new races."],
       ["fixed", "Player Car screen: on one PC the game froze as this screen opened. If drawing the car goes wrong now, the game leaves that part out and carries on."],
-      ["fixed", "After an update, an old tab could open with buttons that did nothing. The page now loads itself again, once, and works."]
+      ["fixed", "After an update, an old tab could open with buttons that did nothing. The page now loads itself again, once, and works."],
+      ["fixed", "Some games stayed black at the start because the browser had lost the game files. The page now downloads them again and says so. In a room, the others don't have to wait for you, and you come back to the same room."],
+      ["fixed", "A tab from before an update could fail when you pressed Play. The page now gets the new version first."],
+      ["fixed", "Online rooms: a player whose game has stopped no longer keeps a place in the room."]
     ] },
     { "date": "2026-12-29", "items": [
       ["new", "Online rooms: a Cheat codes box for the room's owner. GOFAST makes every player's car much faster."],
