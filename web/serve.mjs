@@ -193,7 +193,7 @@ setInterval(() => {
 // ?v=<build>: index.html and our .js files are rewritten on the way out, and a new build means
 // new addresses. Inside dist/nfs3.js the same goes for "nfs3.js" (its game threads load it
 // again) and "nfs3.wasm". sw.js keeps a fixed address (a service worker is identified by it).
-const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'dist/nfs3.js'];
+const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'stats.js', 'dist/nfs3.js'];
 let verCache = { t: 0, v: '' };
 function version() {
   if (Date.now() - verCache.t < 2000) return verCache.v;
@@ -375,6 +375,8 @@ const server = createServer((req, res) => {
     // (staging: private, so Cloudflare's cache never hands a file past the password page)
     'Cache-Control': pinned ? `${staging ? 'private' : 'public'}, max-age=31536000, immutable` : staging ? 'private, no-cache' : 'no-cache',
     ETag: etag,
+    // the version of the page there is now: an old tab sees it isn't that one (main.js init)
+    ...(base === root && path === 'dist/build-info.json' ? { 'X-Page-Version': version() } : {}),
   };
   // (Cloudflare makes the ETag weak when it compresses)
   if (String(req.headers['if-none-match'] || '').split(/,\s*/).some((t) => t.replace(/^W\//, '') === etag)) { res.writeHead(304, head).end(); return; }

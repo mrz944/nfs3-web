@@ -141,6 +141,15 @@ async function gameDir(create = false) {
 async function hasGame() {
   try { const d = await gameDir(); await d.getFileHandle('.download-complete'); return true; } catch { return false; }
 }
+// the files can go while the page is open (the browser or a cleaning program empties the site's
+// storage): looked at again at every start, or the game stops on a file that isn't there
+async function filesStillHere() {
+  try {
+    const d = await gameDir(); await d.getFileHandle('.download-complete');
+    for await (const k of d.keys()) if (k.toLowerCase() === 'nfs3.exe') return true;
+    return false;
+  } catch (e) { return e.name !== 'NotFoundError'; }
+}
 async function sha256(blob) {
   const h = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -1291,6 +1300,23 @@ async function backToPage() {
   try { if (fsElement()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch {}
   location.reload();
 }
+// loads the page again, but never twice within a minute (sessionStorage); false: not done
+function reloadOnce(why) {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem('nfs3.again')) < 60000) return false;
+    sessionStorage.setItem('nfs3.again', String(Date.now()));
+  } catch { return false; }
+  log(why); flushLog(true);
+  location.reload();
+  return true;
+}
+// the game build on the server now, and the version of the page it serves (page); null: no answer
+async function servedBuild() {
+  try {
+    const r = await fetch('dist/build-info.json', { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
+    return { ...await r.json(), page: r.headers.get('X-Page-Version') };
+  } catch { return null; }
+}
 // what a stop of the game means for the player, in words they can act on
 function abortText(what) {
   if (/fetching of the wasm failed|Load failed|Failed to fetch|NetworkError|network error/i.test(what)) return 'The game couldn\'t load: the connection dropped while it was downloading. Reload the page to try again.';
@@ -1309,10 +1335,32 @@ function noteCrash(msg) {
 function takeCrash() {
   try { const c = JSON.parse(sessionStorage.getItem('nfs3.crash') || 'null'); sessionStorage.removeItem('nfs3.crash'); return c; } catch { return null; }
 }
-// the game ended (crash or exit): say so over the game instead of leaving a frozen picture
+// the game's files are gone from this browser: the page loads again, which downloads them and says
+// what happened (init). In a room, the place in it is free at once and the page comes back to it.
+function filesGone() {
+  if (gameDead) return;
+  log('game files: gone from this browser, loading the page again to download them');
+  track('error', { kind: 'files_gone', msg: 'at start', online: !!net.id });
+  try {
+    sessionStorage.setItem('nfs3.crash', JSON.stringify({ gone: true, msg: 'the game files were gone from this browser' }));
+    if (net.id) sessionStorage.setItem('nfs3.notice', 'Your game files were gone from this browser, so your game couldn\'t start. They are being downloaded again: press Ready once they are here.');
+  } catch {}
+  flushLog(true); backToPage();
+}
+// The game gave up (rt_fatal in runtime/core.c). It prints why and ends, and the page gets no other
+// sign of it: without this the cover stayed up for good, and the player's place in the room taken.
+function gameFatal(why) {
+  if (gameDead) return;
+  if (/^cannot open .*\.exe$/i.test(why)) { filesGone(); return; }
+  track('error', { kind: 'fatal', msg: why });
+  gameStopped(`The game stopped (${why}). Reload the page to start again.`);
+}
+// the game ended (crash or exit): say so over the game instead of leaving a frozen picture. It can't
+// race any more, so the place in the room is free again (the address keeps the room: a reload joins it)
 let gameDead = false;
 function gameStopped(msg) {
   gameDead = true;
+  if (net.id) { log('online: the game stopped, leaving the room'); net.leave(); }
   status(msg, true);
   const el = $('log'); el.hidden = false; el.classList.add('overlay');
   log(msg); flushLog();
@@ -1444,6 +1492,8 @@ async function start() {
   if (touchPad.on && settings.touchSteer === 'tilt') askTilt();      // still inside the Start tap
   if (touchPad.on) log(`touch controls are the game's controller 1 (steering: ${settings.touchSteer})`);
   if (padsAtStart) log(`controllers for the game: ${padList().map((p) => `${padName(p)} (${p.mapping || 'raw'}${isWheel(p) ? ', wheel' : ''})`).join(', ')}`);
+  if (!(await filesStillHere())) { filesGone(); return; }
+  const served = servedBuild();                                      // asked while the rest is prepared
   status('Loading the recompiled game…');
   log('settings:', Object.entries(settings).map(([k, v]) => `${k}=${v}`).join(' '));
   await modsSettled();                                               // mods switched on just now: let them finish copying
@@ -1462,6 +1512,12 @@ async function start() {
   track('start', { online: !!net.id, instant: !!settings.instant, gears: !!settings.gears, tuning: !!settings.tuning, gpu: String(dev.gpu || ''), dpr: dev.dpr, cores: dev.cores, software: !!dev.software });
   if (net.id) track('online_start', { players: net.peers.size + 1 });
   if (net.id) log(`online: room ${net.room} "${net.info?.name}", ${net.peers.size + 1} player(s), node ${net.id}`);
+  // a new version since this page opened: this page's game script is the old one, the game on the server isn't
+  const now = await served;
+  if (now?.built && now.built !== buildInfo.built) {
+    try { sessionStorage.setItem('nfs3.say', 'A new version of the game came out, and this page has it now. Start again.'); } catch {}
+    if (reloadOnce(`page: the server has a newer build (${now.built}), loading the page again`)) return;
+  }
   log('loading dist/nfs3.js');
   const { default: NFS3 } = await import('./dist/nfs3.js');
   log('instantiating wasm + starting worker pool (cores:', navigator.hardwareConcurrency + ')');
@@ -1494,7 +1550,7 @@ async function start() {
     // controllers before the game looks for them (it does once, right at start)
     preRun: [(m) => { try { writePads(m); } catch {} }],
     print: (t) => console.log(t),
-    printErr: (t) => console.log(t),
+    printErr: (t) => { console.log(t); const f = /^\[rt\] FATAL: (.*)/.exec(t); if (f) gameFatal(f[1]); },
   });
   log('runtime ready, game thread running');
   mark('wasm');
@@ -1962,6 +2018,7 @@ function setupOnline() {
       `at=${r.gears === 0 ? 0 : 1}`, `tune=${r.tuning === 0 ? 0 : 1}`, `inst=${r.instant === 0 ? 0 : 1}`,
       ...(r.gofast ? ['fast=1'] : []), ...((r.cheatCars ?? 'off') !== 'off' ? ['gos=1'] : []), ...(go >= 0 ? [`go=${go}`] : [])];
     parkOnStart = false;                                            // a new race while the game loads: it's for this one
+    message('');                                                    // an earlier notice is over with this race
     autoPlan = {
       role: l.host === net.id ? 1 : 2, seats: l.seats.length, host: l.host, launch: l.id, run: ++autoRuns,
       // game=: the host's game is named after this race, and the others join only that one
@@ -2009,7 +2066,8 @@ function setupOnline() {
   };
   net.addEventListener('kicked', () => outOfRoom('The room\'s owner removed you from the room.'));
   net.addEventListener('disconnected', () => outOfRoom('The connection to the room was lost.', true));
-  try { const n = sessionStorage.getItem('nfs3.notice'); if (n) { sessionStorage.removeItem('nfs3.notice'); message(n); } } catch {}
+  let notice = '';                                                   // said again once back in the room: joining clears the line
+  try { notice = sessionStorage.getItem('nfs3.notice') || ''; sessionStorage.removeItem('nfs3.notice'); if (notice) message(notice); } catch {}
 
   // this browser's Mods setting (no game files yet: off)
   const modsHere = () => (async () => (await moddedPaths(await gameDir())).size > 0)().catch(() => false);
@@ -2019,6 +2077,7 @@ function setupOnline() {
     message('');
     try {
       await net.join(code, myName(), password, await modsHere());
+      if (notice) { message(notice); notice = ''; }
       savePass(code, password);
       track('room_join', { locked: !!password });
       history.replaceState(null, '', '#room=' + code);
@@ -2741,7 +2800,12 @@ async function init() {
     status('');
   }
   holdTab();
-  try { buildInfo = await (await fetch('dist/build-info.json', { cache: 'no-cache' })).json(); } catch {}
+  buildInfo = await servedBuild();
+  // A tab the browser brings back can run the script of days ago. It works until Start: then its old
+  // game script gets the server's new game file, and the two don't fit. The address of this script
+  // says which version it is, the server which one it has now (serve.mjs).
+  const mine = new URL(import.meta.url).searchParams.get('v');
+  if (mine && buildInfo?.page && buildInfo.page !== mine && reloadOnce(`page: an old version (${mine}, the server has ${buildInfo.page}), loading it again`)) return;
   if (!buildInfo?.built || !buildInfo?.exe_sha256) {
     net.noBuild(new Error('This page has no game build to play online with: reload the page.'));
     status('No recompiled build found in web/dist. Run ./build-web.sh first.', true); return;
@@ -2806,12 +2870,14 @@ async function init() {
     let free = Infinity;
     try { const e = await navigator.storage.estimate(); if (e.quota) free = (e.quota - (e.usage || 0)) / MB; } catch {}
     const file = crash.file || 'a file';
-    status(free < 100 ? `The game stopped: it couldn't save ${file}, because this browser's storage is full. Free some disk space, then start again.`
+    status(crash.gone ? 'The game files were gone from this browser, so the game couldn\'t start. They have been downloaded again: start again.'
+      : free < 100 ? `The game stopped: it couldn't save ${file}, because this browser's storage is full. Free some disk space, then start again.`
       : repaired ? `The game stopped because some game files were missing or damaged (${file}). They have been downloaded again: start again.`
       : `The game stopped: it couldn't open ${file}. Start again. If it happens again, choose Remove Game Files and let the page download them once more.`, true);
     log(`after the stop: ${repaired} damaged file(s) downloaded again, ${Math.round(free)} MB free`);
     track('error', { kind: 'crash_after', msg: file, repaired, free_mb: Number.isFinite(free) ? Math.round(free) : -1 });
   }
+  try { const say = sessionStorage.getItem('nfs3.say'); sessionStorage.removeItem('nfs3.say'); if (say && gameHere) status(say); } catch {}
   // the last race's replay, if it never went with its laps (replay-watch.js)
   if (gameHere) me.ready.then(async () => {
     const dir = await gameDir(), mods = (await moddedPaths(dir).catch(() => new Set(['?']))).size > 0;
@@ -2824,12 +2890,5 @@ async function init() {
 // page loads itself again, which gets both new. Once: not twice within a minute (sessionStorage).
 init().catch((e) => {
   log('ERROR (promise)', e?.stack || e);
-  let again = false;
-  try {
-    again = performance.now() < 15000 && !gameDead && !(Date.now() - Number(sessionStorage.getItem('nfs3.again')) < 60000);
-    if (again) sessionStorage.setItem('nfs3.again', String(Date.now()));
-  } catch { again = false; }
-  if (!again) return;
-  log("page: it didn't set up, loading it again"); flushLog(true);
-  location.reload();
+  if (performance.now() < 15000 && !gameDead) reloadOnce("page: it didn't set up, loading it again");
 });

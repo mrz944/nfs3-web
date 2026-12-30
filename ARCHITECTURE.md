@@ -283,6 +283,12 @@ for 6 s.
 - **A page and a script of different versions** (a tab the browser brought back, or a visit during an
   update): `init()` in `web/main.js` fails, or the script doesn't start (`web/index.html`). The page then
   loads itself again, at most once a minute.
+  An old script that does set up is found by its address (`?v=`) against the `X-Page-Version` header of
+  `dist/build-info.json`, and Start asks once more for a newer build. Otherwise the old game script would
+  get the new `nfs3.wasm`.
+- **A game that can't start:** Start first looks whether the game files are still in the browser. If
+  they're gone, the page loads again, downloads them and says so. `rt_fatal` prints `[rt] FATAL: ...`,
+  which the page reads: it says the game stopped, and the player leaves the room.
 - `RT_TRACE=<hex,...>` (lifted-function entry/return with Watcom register args), `RT_TRACE_DUMP=1`,
   `RT_VERBOSE=2|3`, `RT_ALARM=<s>` under gdb. The [README](README.md#native-build-and-debugging) lists the rest.
 - `./re <pe> dis|xref|func|str|export` looks things up in the original binaries.
