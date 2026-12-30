@@ -611,6 +611,7 @@ static void *thread_main(void *p) {
     tls_cpu = c;
     rt_watch_thread(t->tid);
     ev("thread start", t->tid, t->param);
+    { extern void rt_log_faults(void); rt_log_faults(); }
     uint32_t r = guest_call(c, t->start, 1, t->param);
     rt_log("thread %#x exited (%u)", t->tid, r);
     rt_unwatch_thread();                    /* the game starts a thread per race: give back */

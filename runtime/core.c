@@ -572,6 +572,7 @@ static void *game_thread(void *unused) {
     rt_watch_thread(0);
     { extern void gpu_start_watchdog(void); gpu_start_watchdog(); }
     PUSH32(RET_SENTINEL);
+    { extern void rt_log_faults(void); rt_log_faults(); }
     rt_log("entering guest entry point %#x", g_entry_point);
     call_indirect(c, g_entry_point);
     rt_log("entry point returned eax=%#x", c->r[EAX]);

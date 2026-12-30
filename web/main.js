@@ -112,6 +112,7 @@ window.addEventListener('pagehide', () => flushLog(true));
 // gave up while the game was loading (black screen, too slow): worth knowing, with the phases so far
 window.addEventListener('pagehide', () => { if (phase.click != null && phase.shown == null) track('error', { kind: 'left_loading', msg: Object.entries(phase).map(([k, v]) => `${k}=${v}`).join(' '), secs: (performance.now() - t0) / 1000 }); });
 for (const k of ['log', 'warn', 'error']) { const orig = console[k].bind(console); console[k] = (...a) => { orig(...a); log(...a.map(String)); }; }
+window.nfs3Up = true;             // index.html: this script and those it needs fit together
 window.addEventListener('error', (e) => log('ERROR', e.message, e.filename ? `${e.filename}:${e.lineno}` : ''));
 window.addEventListener('unhandledrejection', (e) => log('ERROR (promise)', e.reason?.stack || e.reason));
 
@@ -2810,4 +2811,17 @@ async function init() {
     await sendLateReplay({ dir, key: () => me.k, skip: () => mods, lapAt, log });
   }).catch(() => {});
 }
-init();
+// A tab the browser brings back can be the page as it was days ago with today's script, and right after
+// an update the two can differ too: then setting up stops half-way, and most buttons do nothing. So the
+// page loads itself again, which gets both new. Once: not twice within a minute (sessionStorage).
+init().catch((e) => {
+  log('ERROR (promise)', e?.stack || e);
+  let again = false;
+  try {
+    again = performance.now() < 15000 && !gameDead && !(Date.now() - Number(sessionStorage.getItem('nfs3.again')) < 60000);
+    if (again) sessionStorage.setItem('nfs3.again', String(Date.now()));
+  } catch { again = false; }
+  if (!again) return;
+  log("page: it didn't set up, loading it again"); flushLog(true);
+  location.reload();
+});

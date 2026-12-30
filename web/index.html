@@ -1247,6 +1247,18 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
     </div>
   </section>
 </dialog>
+<script>
+// main.js of one version with a room.js of another (right after an update) doesn't even start: load
+// the page again, once (main.js does the same when it starts and can't set the page up)
+addEventListener('error', (e) => {
+  if (window.nfs3Up || !(e.error instanceof SyntaxError) || !(e.filename || '').startsWith(location.origin)) return;
+  try {
+    if (Date.now() - Number(sessionStorage.getItem('nfs3.again')) < 60000) return;
+    sessionStorage.setItem('nfs3.again', String(Date.now()));
+  } catch { return; }
+  location.reload();
+});
+</script>
 <script type="module" src="main.js"></script>
 </body>
 </html>

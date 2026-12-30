@@ -68,6 +68,9 @@ Both compile the same generated C and the same runtime.
    The lifter also puts in the project's **hooks**: calls to the runtime at the start of chosen
    functions (`HOOK_ENTRY`), a few reads that ask the runtime instead (`TUNE_READS`), and memory
    fences where the game counts on x86's order of stores (`FENCE_BEFORE`), which ARM doesn't keep.
+   In the browser a bad memory address ends the game's thread for good. Drawing the car in the menu, where
+   that has happened, runs inside a `try` (`runtime/guard.c`): that part of the picture is left out, and the
+   log gets the place. `RT_BREAK=glow:3` or `car:3` forces it, `RT_BREAK_BARE=1` leaves it uncaught.
 2. **Runtime** (`runtime/`, C). The Windows API the game imports: files, threads, events, timers,
    windows, registry, INI files, plus small DirectDraw, DirectSound and DirectInput. Win32 threads
    are pthreads; in the browser those are Web Workers over a `SharedArrayBuffer`, so the server
@@ -276,6 +279,9 @@ for 6 s.
 
 ## Debugging
 
+- **A page and a script of different versions** (a tab the browser brought back, or a visit during an
+  update): `init()` in `web/main.js` fails, or the script doesn't start (`web/index.html`). The page then
+  loads itself again, at most once a minute.
 - `RT_TRACE=<hex,...>` (lifted-function entry/return with Watcom register args), `RT_TRACE_DUMP=1`,
   `RT_VERBOSE=2|3`, `RT_ALARM=<s>` under gdb. The [README](README.md#native-build-and-debugging) lists the rest.
 - `./re <pe> dis|xref|func|str|export` looks things up in the original binaries.

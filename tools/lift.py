@@ -51,6 +51,9 @@ FENCE_BEFORE = {
 # the named runtime function (int name(CPU *c), with the registers as the call left them), and when
 # it says 1 the function returns at once, as its ret would (the runtime did its work, and kept
 # every register but eax).
+# Hooks that leave the function's own result in c->r. After the others the caller finds its registers
+# as they were when it called.
+HOOK_RESULT = {0x466740, 0x466CF0}
 HOOK_ENTRY = {
     "nfs3": {
         0x4A90A0: "game_auto_gearbox",   # the automatic gearbox (runtime/game.c)
@@ -66,6 +69,8 @@ HOOK_ENTRY = {
         0x42BCB0: "cheat_car_size",      # a car's body gets its size: a cheat car online has its model's (runtime/cheats.c)
         0x413BC0: "cheat_car_sound",     # the engine sounds are loaded: a cheat car's online
         0x494FA0: "cheat_car_dash",      # and the dashboard
+        0x466740: "menu_car_glow",       # the car screen: the headlights' glow, a fault there caught (runtime/guard.c)
+        0x466CF0: "menu_car",            # and the car
     },
 }
 
@@ -625,7 +630,8 @@ class Emitter:
                f"    TRACE_ENTER(0x{f.start:X}u);",
                "    LOAD_REGS();"]
         if f.start in self.hooks:          # the runtime may do this function's work (HOOK_ENTRY)
-            out.append(f"    if ({self.hooks[f.start]}(c)) {{ c->r[ESP] += 4; TRACE_LEAVE(0x{f.start:X}u); return; }}")
+            keep = "RELOAD(); " if f.start in HOOK_RESULT else ""
+            out.append(f"    if ({self.hooks[f.start]}(c)) {{ {keep}c->r[ESP] += 4; TRACE_LEAVE(0x{f.start:X}u); return; }}")
         out.append(f"    goto L_{f.start:08X};")
         for b in sorted(f.blocks):
             ins_list = f.blocks[b]
