@@ -223,8 +223,7 @@ host's numbers. In two-player races both machines do it, with stand-ins only for
 - **Cheat codes** (`runtime/cheats.c`): GOFAST and the GO00 to GO20 cars, which the game switches off
   online. GOFAST is put back in every game. A cheat car's number travels in unused bytes of the player's
   lobby record, and goes into that player's place on the grid the way the game's own traffic does; its
-  size, sound and dashboard are set per car. Laps count on the Cheats & Mods boards, and their
-  replays aren't kept.
+  size, sound and dashboard are set per car. Laps count on the Cheats & Mods boards.
 
 ### Pauses
 
@@ -274,6 +273,8 @@ for 6 s.
   - The server takes it only when that race's laps are this player's and the file's track,
     direction, mirror, night, weather and laps match. It keeps it gzipped, and drops replays no
     board needs after an hour.
+  - A race with cheat codes typed in the menus plays back right: the codes are in the file's config copy,
+    and the game turns them off again after the replay. Races with mods on send no replay.
   - The boards link it (▶ replay), and the start page puts it into the game as a saved replay
     in `fedata/save` (Load › Replays).
 

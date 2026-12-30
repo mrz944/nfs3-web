@@ -108,15 +108,14 @@ export function createReplays(dir, { players, laps }) {
       if (!own.length || own.some((r) => laps.owner(r) !== pl.p)) { send(res, 404, { error: 'no such race' }); return; }
       const r = own[0];
       if (!fits(r)) { send(res, 409, { error: 'another race', info }); return; }
-      // driven with a cheat code on: the race's laps go to the cheats & mods boards, and the replay
-      // isn't kept (the game would play it back without the cheat, so it wouldn't be that race)
+      // driven with a cheat code on: the race's laps go to the cheats & mods boards. The replay is
+      // kept like any other: the game loads the codes with it (and the GO<nn> car's number), plays
+      // the same race, and turns them off again when it's left (tested 2026-12-30)
       if (info.cheats & CHEATS_UNFAIR) {
         const why = 'cheat codes on: ' + cheatNames(info.cheats);
         if (laps.cheated(race, why)) console.log(`[replays] ${pl.n} (${pl.p}): race ${race}, ${why}: its laps go to the cheats & mods boards`);
-        send(res, 409, { error: 'cheat', why }); return;
-      }
-      // a cheat car online (runtime/cheats.c) isn't in the config's byte, but the game flagged the laps
-      if (own.some((l) => l.f & LAP.cheat)) { send(res, 409, { error: 'cheat', why: 'driven in a cheat car or with cheat codes on' }); return; }
+      // the game flagged the laps, but no code is on in the file: it isn't these laps' replay
+      } else if (own.some((l) => l.f & LAP.cheat)) { send(res, 409, { error: 'cheat', why: 'driven in a cheat car or with cheat codes on' }); return; }
       // the car's gearbox, tuning and driving assists, for laps from a build that didn't send them
       // (laps.mjs); laps that sent their tuning sent the rest but (before 2026-12-09) the assists.
       // None (as 0) is listed too: the replay may go, what it showed stays
