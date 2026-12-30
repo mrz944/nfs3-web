@@ -2,6 +2,10 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2026-12-30", "items": [
+      ["fixed", "Player Car screen: on one PC the game froze as this screen opened. If drawing the car goes wrong now, the game leaves that part out and carries on."],
+      ["fixed", "After an update, an old tab could open with buttons that did nothing. The page now loads itself again, once, and works."]
+    ] },
     { "date": "2026-12-29", "items": [
       ["new", "Online rooms: a Cheat codes box for the room's owner. GOFAST makes every player's car much faster."],
       ["new", "Online rooms: cheat cars, the game's GO00 to GO20 codes. Everyone picks their own (school bus, taxi, old pickup, police cars and more), or the owner puts all players in the same one. The room list shows which rooms have cheats on, and those laps count on the Cheats & Mods boards."],
