@@ -2141,10 +2141,12 @@ const CARS = {
   jxk8: 'Jaguar XK8', jxkr: 'Jaguar XKR', knoc: 'Knockout', lcop: 'Pursuit Diablo SV', lstm: 'Lister Storm', merc: 'Mercedes CLK-GTR',
   peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
   // the cheat cars, by their codes (lobby.mjs CHEAT_CARS)
-  go00: 'Soft-top coupe', go01: 'Roadster', go02: 'Classic off-roader', go03: 'Armoured truck', go04: 'Executive sedan', go05: 'Muscle car',
-  go06: 'Big station wagon', go07: 'SUV', go08: 'Van', go09: 'Classic coupe', go10: 'Old pickup', go11: 'Off-roader', go12: 'School bus',
-  go13: 'Taxi', go14: 'Box truck', go15: 'Station wagon', go16: 'Family sedan', go17: 'Police sedan', go18: 'Police coupe', go19: 'Police car',
-  go20: 'Ranger off-roader',
+  go00: 'Mercedes-Benz SL 500 (R129)', go01: 'Mazda MX-5 (NA)', go02: 'Toyota Land Cruiser', go03: 'Mercedes-Benz Unimog',
+  go04: 'BMW 5 Series (E34)', go05: "Plymouth HEMI 'Cuda", go06: 'Pickup Truck (1998)', go07: 'Jeep Grand Cherokee',
+  go08: 'Van (1998)', go09: 'Ford Mustang Convertible', go10: 'Chevrolet C20 (Gen. 1)', go11: 'Land Rover Discovery',
+  go12: 'GMC B-Series School Bus', go13: 'Chevrolet Caprice (Gen. 3)', go14: 'Chevrolet G30', go15: 'Volvo 850',
+  go16: 'Audi 100 quattro', go17: 'Ford Crown Victoria (Police)', go18: 'Eagle Talon (Police)', go19: 'Ford EL Falcon (Police)',
+  go20: 'Land Rover Discovery (Police)',
 };
 const LAP_TAGS = [[128, 'CHT', 'driven with a cheat code on (GOFAST and the like)', 'cht'], [64, 'MOD', 'driven with mods on'], [512, 'MT', 'manual gearbox'], [1024, 'AT', 'automatic gearbox'], [32, 'AT+', 'smarter automatic gearbox'], [16, 'IS', 'instant steering'], [256, 'TUN', "tuned car (the game's Car Tuning, or speedrun tuning)"], [2048, 'AID', 'driving assists on'], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
 const lapTag = ([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'ltag', textContent: t, title });
