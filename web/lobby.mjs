@@ -25,7 +25,7 @@ const ONOFF = [[0, 'Off'], [1, 'On']], ALLOW = [[1, 'Allowed'], [0, 'Not allowed
 export const TRACKS = ['Hometown', 'Redrock Ridge', 'Atlantica', 'Rocky Pass', 'Country Woods', 'Lost Canyons', 'Aquatica', 'The Summit', 'Empire City'];
 // The game's cheat cars, GO00 to GO20 (typed in its menus; runtime/cheats.c): the traffic's and the
 // police's. A player's car is then "go12". room.js and main.js have the names too.
-export const CHEAT_CARS = ['Mercedes-Benz SL 500 (R129)', 'Mazda MX-5 (NA)', 'Toyota Land Cruiser', 'Mercedes-Benz Unimog', 'BMW 5 Series (E34)', "Plymouth HEMI 'Cuda", 'Pickup Truck (1998)', 'Jeep Grand Cherokee', 'Van (1998)', 'Ford Mustang Convertible', 'Chevrolet C20 (Gen. 1)', 'Land Rover Discovery', 'GMC B-Series School Bus', 'Chevrolet Caprice (Gen. 3)', 'Chevrolet G30', 'Volvo 850', 'Audi 100 quattro', 'Ford Crown Victoria (Police)', 'Eagle Talon (Police)', 'Ford EL Falcon (Police)', 'Land Rover Discovery (Police)'];
+export const CHEAT_CARS = ['Mercedes-Benz SL 500 (R129)', 'Mazda MX-5 (NA)', 'Toyota Land Cruiser', 'Mercedes-Benz Unimog', 'BMW 5 Series (E34)', "Plymouth HEMI 'Cuda", 'Pickup Truck (1998)', 'Jeep Grand Cherokee', 'Van (1998)', 'Ford Mustang Convertible', 'Chevrolet C20 (Gen. 1)', 'Land Rover Discovery', 'GMC B-Series School Bus', 'Chevrolet Caprice (Taxi)', 'Chevrolet G30', 'Volvo 850', 'Audi 100 quattro', 'Ford Crown Victoria (Police)', 'Eagle Talon (Police)', 'Ford EL Falcon (Police)', 'Land Rover Discovery (Police)'];
 const goCode = (i) => String(i).padStart(2, '0');
 export const SPEC = [
   { key: 'type', label: 'Race', opts: [['single', 'Single Race'], ['pursuit', 'Hot Pursuit']] },   // Hot Pursuit: AI cops, no AI racers

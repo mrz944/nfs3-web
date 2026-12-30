@@ -15,7 +15,7 @@ const CAR_NAMES = {
   go00: 'Mercedes-Benz SL 500 (R129)', go01: 'Mazda MX-5 (NA)', go02: 'Toyota Land Cruiser', go03: 'Mercedes-Benz Unimog',
   go04: 'BMW 5 Series (E34)', go05: "Plymouth HEMI 'Cuda", go06: 'Pickup Truck (1998)', go07: 'Jeep Grand Cherokee',
   go08: 'Van (1998)', go09: 'Ford Mustang Convertible', go10: 'Chevrolet C20 (Gen. 1)', go11: 'Land Rover Discovery',
-  go12: 'GMC B-Series School Bus', go13: 'Chevrolet Caprice (Gen. 3)', go14: 'Chevrolet G30', go15: 'Volvo 850',
+  go12: 'GMC B-Series School Bus', go13: 'Chevrolet Caprice (Taxi)', go14: 'Chevrolet G30', go15: 'Volvo 850',
   go16: 'Audi 100 quattro', go17: 'Ford Crown Victoria (Police)', go18: 'Eagle Talon (Police)', go19: 'Ford EL Falcon (Police)',
   go20: 'Land Rover Discovery (Police)',
 };
