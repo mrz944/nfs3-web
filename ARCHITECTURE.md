@@ -132,6 +132,9 @@ every game, and a client's own press takes a round trip to the host.
   packets of players without a direct link. **Quick Race** joins the fullest listed room that is
   waiting, or opens one. A room takes only players on its own build of the game.
   A dropped connection can resume its place for 20 s, and an owner who reloads the page is owner again within 90 s.
+  A player who opens the game on their own while the room waits doesn't make it a racing room: the list and
+  the room say they are driving alone, and their game says who came, with a button back to the room (`drawCome`
+  in `web/room.js`; the page loads again, since that game can't be taken out of its race).
 - `/__live` (`web/serve.mjs`) says who is around, for the start page. `web/others.mjs` adds the counts
   and the open rooms of the other games' sites, for the badges on the links to them and the More Races
   panel under Play Online: this server asks each site's own `/__live?brief`, at most every 10 s and only

@@ -218,6 +218,30 @@ await test("Quick Race skips a room whose player is in the game from the game's 
   check(w2.room !== a.room, 'with no other room, Quick Race still chose the room with a game running');
 });
 
+await test('the room list: racing for a race, driving alone for one player in the game on their own', async (mk) => {
+  const [w, a, b, c] = [await mk('Wendy'), await mk('Anna'), await mk('Bert'), await mk('Cara')];
+  const tags = async () => { await sleep(400); w.since(); w.send({ t: 'list' }); const r = (await w.wait((m) => m.t === 'rooms')).rooms.find((r) => r.code === a.room); return `${r.racing} ${r.alone}`; };
+  const state = (p, state) => p.send({ t: 'state', state });
+  await a.welcome({ t: 'create', room: { name: 'solo', listed: true }, name: 'Anna', mods: false });
+  check(await tags() === 'false false', 'a room that waits');
+  state(a, 'game');                                              // Start Game, not the room's launch
+  check(await tags() === 'false true', 'one player in the game alone');
+  await b.welcome({ t: 'hello', room: a.room, name: 'Bert', mustExist: true, mods: false });
+  await c.welcome({ t: 'hello', room: a.room, name: 'Cara', mustExist: true, mods: false });
+  check(await tags() === 'false true', 'two more came');
+  for (const p of [b, c]) { p.since(); p.send({ t: 'me', ready: true }); }
+  await phase(b, 'countdown');
+  check(true, 'the others can race without the one who drives');
+  state(b, 'game');
+  check(await tags() === 'true false', 'two in the game from its own menus');
+  state(a, 'lobby'); state(b, 'lobby');
+  for (const p of [b, c]) { p.send({ t: 'me', ready: false }); }
+  await sleep(100); for (const p of [b, c]) { p.since(); p.send({ t: 'me', ready: true }); }
+  a.send({ t: 'go' });
+  const l = (await phase(b, 'launch', 6000)).launch;
+  check(!l.seats.includes(a.id) && await tags() === 'true false', 'the room\'s launch');
+});
+
 await test("the room's Mods setting: Quick Race, Ready, and a change after Ready", async (mk) => {
   const [a, b, q] = [await mk('Anna'), await mk('Bert'), await mk('Quin')];
   await a.welcome({ t: 'create', room: { name: 'plain', listed: true }, name: 'Anna', mods: false });

@@ -190,9 +190,13 @@ function newId(room) {
     if (!room.members.has(id)) return id;
   }
 }
+// racing: the room's own race is on, or two or more are in the game from its own menus (they may race
+// each other there). alone: one player drives alone until somebody comes, so the room is open to join
+const inGame = (r) => [...r.members.values()].filter((c) => c.state === 'game').length;
+const isRacing = (r) => r.phase === 'launch' || r.phase === 'racing' || inGame(r) > 1;
 const roomInfo = (r) => ({
   code: r.code, name: r.name, host: r.owner, locked: !!r.pass, max: r.max, created: r.created,
-  racing: [...r.members.values()].some((c) => c.state === 'game'),
+  racing: isRacing(r), alone: !isRacing(r) && inGame(r) === 1,
   players: [...r.members.values()].map((c) => ({ name: c.name, rtt: c.rtt, state: c.state, ready: !!c.ready, ...(c.p ? { p: c.p } : {}), ...(c.cc ? { cc: c.cc } : {}) })),
   race: roomRace(r),
 });
