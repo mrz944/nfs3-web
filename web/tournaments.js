@@ -5,6 +5,7 @@
 // is gone. The game sets such a race up by itself (runtime/autopilot.c, role 4).
 import { cupForm, cupLink, cupList, drawCup } from './cup.js';
 import { clock, el, trackName } from './names.js';
+import { cupChat } from './cupchat.js';
 import { onNotify, reminder } from './notify.js';
 
 const SEND = 'nfs3.cupSend';                      // results on their way to the server: [{ id, try, ... }]
@@ -66,6 +67,7 @@ export function setupTournaments(d) {
   };
 
   // ---------------------------------------------------------------- one on its screen
+  const chat = cupChat($('cup-chat'), { key: d.key, name: d.name, shown: d.isOpen, ask: () => !d.needName(), said: d.playerIs });
   let timer = 0;
   const fromHash = () => { const q = new URLSearchParams(location.hash.slice(1)), id = (q.get('cup') || '').toLowerCase(); return /^[a-z0-9]{8}$/.test(id) ? { id, race: Math.max(0, Number(q.get('race')) || 0) } : null; };
   async function refresh(force = false) {
@@ -76,6 +78,7 @@ export function setupTournaments(d) {
       await d.ready();
       const r = await cupPost({ do: 'view', id });
       if (now?.id !== id) return;
+      $('cup-chat-panel').hidden = r.status === 404; if (r.status !== 404) chat.show(id);
       if (r.status === 404) { now.cup = null; $('cup-name').textContent = 'Tournament'; $('cup-kind').hidden = true; $('cup-box').replaceChildren(el('p', { textContent: 'This tournament is not here any more: its owner deleted it, or no race of it was ever driven.' })); return; }
       Object.assign(now, { cup: r.cup, me: r.me, at: performance.now() });
       if (now.race) { const i = now.race - 1; now.race = 0; if (r.cup.mode === 'async' && r.cup.races[i] && r.me?.races[i].left !== 0 && r.cup.state === 'open') now.pick = i; }
@@ -91,7 +94,7 @@ export function setupTournaments(d) {
     drawCup($('cup-box'), c, {
       me: now.me?.p, mine: now.me, at: now.at, note: now.note, force,
       drive: busy ? null : (i) => { now.pick = i; now.note = null; draw(true); }, box: (i) => (now.pick === i && !busy && c.state === 'open' ? pickBox(c, i) : null),
-      remind: remind(c.id, true), join: (code, locked) => d.join(code, locked), cont: () => goOn(c), replay: (rp, name, i) => d.replay(rp, name, c.races[i].track),
+      remind: remind(c.id, true), chat: () => chat.go(), join: (code, locked) => d.join(code, locked), cont: () => goOn(c), replay: (rp, name, i) => d.replay(rp, name, c.races[i].track),
       act: async (what, more = {}) => {
         const r = await cupPost({ do: what, id: c.id, ...more }).catch(() => ({ text: 'The server did not answer.' }));
         if (!r.ok) note(r.text || 'That did not work.', true);

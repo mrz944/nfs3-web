@@ -6,7 +6,8 @@
 //    <data>/cups/weekly.json, read at the start:
 //      {"at": "sun 21:00", "owner": "<player id>"}
 //    at: when one ends and the next begins (the server's clock). owner: who may strike out times, give
-//    tries back and end it (their name isn't shown as its maker); it can be left out.
+//    tries back and end it (their name isn't shown as its maker), and delete lines in any tournament's
+//    chat (cupchat.mjs); it can be left out.
 //    weekly-state.json next to it knows the number and the end of the one that is on, so one that was
 //    deleted doesn't come back before the next week.
 // What was sent is kept with the tournament (told), so a restart neither repeats nor forgets it.
@@ -57,6 +58,7 @@ export function createCupDates({ dir, cups, push = null, news = null, site = 'ht
   // ---------------------------------------------------------------- the weekly one
   const cfg = read('weekly.json'), at = cfg && weeklyAt(cfg.at);
   if (cfg && !at) log('[cups] weekly.json: "at" isn\'t like "sun 21:00", so there is no weekly tournament');
+  cups.keeper(cfg?.owner);
   function nextWeekly() {
     if (!at) return;
     const s = read('weekly-state.json') || { n: 0, until: 0, tracks: [] };

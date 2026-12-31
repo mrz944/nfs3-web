@@ -1,5 +1,7 @@
 // The game's tracks and cars by name, and the small helpers that draw them: one copy for the main page
 // (main.js, room.js) and the tournament page (cup.js, cup.html), which loads nothing else of the site.
+// the game's driving assists: the setting's key (lobby.mjs) and its name, in the order of a lap's bits (laps.mjs as)
+export const ASSISTS = [['aBrake', 'Braking assist'], ['aCollision', 'Collision recovery'], ['aTraction', 'Traction assist'], ['aLine', 'Best line'], ['aNav', 'Navigator']];
 export const TRACKS = ['Hometown', 'Redrock Ridge', 'Atlantica', 'Rocky Pass', 'Country Woods', 'Lost Canyons', 'Aquatica', 'The Summit', 'Empire City'];
 // a usual lap on each track in seconds (the middle one of this site's lap records), for how long a race takes
 export const LAP_SECS = [92, 151, 146, 179, 166, 180, 174, 215, 132];

@@ -110,10 +110,9 @@ const leet = (s) => s.toLowerCase().replace(/[0@]/g, 'o').replace(/[1!|]/g, 'i')
 export const mask = (t) => t.replace(/\S+/g, (w) => (BANNED.some((b) => leet(w).includes(b)) ? '*'.repeat(w.length) : w));
 // a chat line from a member, or a reason it was dropped (limits: 1 a second, 20 a minute, no
 // repeats within 10 s)
-export function chatLine(c, text) {
+export function chatLine(c, text, now = Date.now()) {
   const t = String(text ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX);
   if (!t) return null;
-  const now = Date.now();
   if (now - (c.chatLast || 0) < 1000) return null;
   c.chatTimes = (c.chatTimes || []).filter((x) => now - x < 60e3);
   if (c.chatTimes.length >= 20) return null;

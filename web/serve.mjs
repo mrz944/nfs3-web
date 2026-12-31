@@ -197,7 +197,7 @@ setInterval(() => {
 // ?v=<build>: index.html and our .js files are rewritten on the way out, and a new build means
 // new addresses. Inside dist/nfs3.js the same goes for "nfs3.js" (its game threads load it
 // again) and "nfs3.wasm". sw.js keeps a fixed address (a service worker is identified by it).
-const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'stats.js', 'names.js', 'cup.js', 'cup.css', 'tournaments.js', 'notify.js', 'dist/nfs3.js'];
+const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'stats.js', 'names.js', 'cup.js', 'cup.css', 'cupchat.js', 'tournaments.js', 'notify.js', 'dist/nfs3.js'];
 let verCache = { t: 0, v: '' };
 function version() {
   if (Date.now() - verCache.t < 2000) return verCache.v;

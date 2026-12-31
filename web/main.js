@@ -121,7 +121,7 @@ import { setupRoom } from './room.js';
 import { setupTournaments } from './tournaments.js';
 import { when as dateTime } from './cup.js';
 import { allOn, blocked, canNotify, loadNotify, onNotify, setAll } from './notify.js';
-import { carName, clock as lapTime, el, flag, flagged, trackName, TRACKS } from './names.js';
+import { ASSISTS, carName, clock as lapTime, el, flag, flagged, trackName, TRACKS } from './names.js';
 
 const GAME_DIR = 'nfs3';
 const net = new Net();
@@ -1500,14 +1500,15 @@ function netGame() {
 // cars none, class A, B, C; traffic on, off; gearbox manual, automatic
 // AI cars none when there are no AI opponents: the game's race menu (0x44be60) keeps the two in
 // step, and AI cars changing on their own to a class while opponents are none brings a full grid
-// my: { car, trans, color }; normal: the normal car to go with a cheat car (the game's own menus know
+// my: { car, trans, color, assists: the driving assists a tournament leaves to the player }; normal: the normal car to go with a cheat car (the game's own menus know
 // only those; the cheat car's number goes with it, runtime/cheats.c)
 function raceLine(r, my, normal) {
   const pos = (v, list) => Math.max(0, list.indexOf(v)), opp = pos(r.opp, ['none', 'one', 'full']);
+  const aid = (k) => ((r[k] === 'pick' ? my.assists?.[k] : r[k]) ? 1 : 0);
   const race = [`type=${r.type === 'pursuit' ? 3 : 0}`, `track=${r.track | 0}`, `laps=${r.laps | 0}`, `back=${r.dir === 'back' ? 1 : 0}`, `mirror=${r.mirror ? 1 : 0}`, `night=${r.night ? 1 : 0}`, `weather=${r.weather ? 1 : 0}`,
     `cls=${pos(r.cls, ['A', 'B', 'C', 'any'])}`, `opp=${opp}`, `skill=${pos(r.oppSkill, ['normal', 'aggressive'])}`,
     `aicar=${opp ? pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1 : 0}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
-    `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
+    `abrake=${aid('aBrake')}`, `acoll=${aid('aCollision')}`, `atrac=${aid('aTraction')}`, `aline=${aid('aLine')}`, `anav=${aid('aNav')}`];
   const go = Number.isInteger(r.cheatCars) ? r.cheatCars : r.cheatCars === 'pick' && /^go\d\d$/.test(my.car) ? Number(my.car.slice(2)) : -1;
   const car = r.car || (go >= 0 || /^go\d\d$/.test(my.car) ? normal : my.car);
   const me = [...(car ? [`car=${car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`,
@@ -2243,8 +2244,7 @@ const lapTag = ([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'l
 const TUNE_NAMES = ['Engine', 'Brake balance', 'Steering speed', 'Gear ratios', 'Suspension', 'Aerodynamics', 'Tyres'];
 const tuningText = (tu) => 'Car Tuning:\n' + TUNE_NAMES.map((n, i) => `${n} ${tu[i] > 0 ? '+' : ''}${tu[i]}%${i === 1 && tu[i] ? (tu[i] < 0 ? ' (front)' : ' (rear)') : ''}`).join('\n');
 // a lap's driving assists (laps.mjs as: a bit each), for its tag's tooltip
-const ASSIST_NAMES = ['Braking assist', 'Collision recovery', 'Traction assist', 'Best line', 'Navigator'];
-const assistsText = (as) => 'Driving assists:\n' + ASSIST_NAMES.filter((_, i) => as & (1 << i)).join('\n');
+const assistsText = (as) => 'Driving assists:\n' + ASSISTS.filter((_, i) => as & (1 << i)).map(([, t]) => t).join('\n');
 const tagTitle = (b, title, tu, as) => b === 256 && Array.isArray(tu) ? tuningText(tu) : b === 2048 && as > 0 ? assistsText(as) : title;
 const lapTags = (f, tu, as) => LAP_TAGS.filter(([b]) => f & b).map(([b, t, title, c]) => lapTag([b, t, tagTitle(b, title, tu, as), c]));
 // a room member's game options as the boards tag them

@@ -313,9 +313,15 @@ written whole after every change. A player in one is their public id, not their 
     come a beat every 30 s, each lap, and the end. The server checks the laps against the race's settings
     and the clock. The page keeps a result until the server has it.
   - A crash gives the try back once per race; its owner can give back any try, or strike a time out.
+  - Driving assists are off or on for everyone, as in a room, or `'pick'`: up to each player, next to their car. The
+    results then carry the ones on (`as`, the laps' bits), shown as the tag AID. Rooms don't have `'pick'`.
 - **On the page:** `web/cup.js` draws one, the same in the room (`room.js`), on the main page's own screen
   (`#cup=<id>`, `web/tournaments.js`) and on the small page behind the link (`web/cup.html`), which loads nothing
   of the game. `web/names.js` has the tracks and cars by name for all of them.
+- **Chat:** each tournament has one (`web/cupchat.mjs`, `<data>/cups/<id>.chat.json`, the newest 200 lines; on the page
+  `web/cupchat.js`), under it on both pages. Everyone who can open the page reads it; writing needs a player, with the
+  limits of a room's chat. A player can delete their own lines, the tournament's owner and `owner` in `weekly.json` any.
+  The page asks for new lines every 5 s, every 20 s once it is quiet. It closes a week after the end. A room's own chat is separate.
 - `node tools/cuptest.mjs [points|online|break|async|dates]`: points, rooms with made-up players, what goes wrong,
   and Async and the dates on a clock of their own.
 - **Dates** (`web/cupdates.mjs`), looked at every 20 s; what was sent is kept with the tournament (`told`), so

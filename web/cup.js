@@ -6,7 +6,7 @@
 //   cupForm(o)              the set-up form, for a new one or one that hasn't started
 //   cupList(box, list, o)   My and Recent Tournaments
 // cup is the server's view (cups.mjs view()).
-import { CARS, carName, CLASS_CARS, clock, el, flagged, LAP_SECS, trackName, TRACKS } from './names.js';
+import { ASSISTS, CARS, carName, CLASS_CARS, clock, el, flagged, LAP_SECS, trackName, TRACKS } from './names.js';
 
 const GO_CAR = /^go\d\d$/;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -24,6 +24,17 @@ export function raceWords(r) {
     r.car ? `Everyone: ${carName(r.car)}` : r.cls && r.cls !== 'any' ? `Class ${r.cls}` : '', r.type !== 'pursuit' && r.opp && r.opp !== 'none' ? (r.opp === 'full' ? 'AI grid' : '1 AI car') : '',
     r.traffic === 'on' ? 'Traffic' : '', r.type === 'pursuit' ? (r.cops ? plural(r.cops, 'police car') : 'no police') : ''].filter(Boolean).join(' · ');
 }
+// its driving assists, in words: "all off", "traction assist up to each player, the others off". The same for
+// everyone but the ones left to the players ('pick', Async only)
+export function assistWords(r) {
+  const of = (f) => ASSISTS.filter(([k]) => f(r[k])).map(([, t]) => t.toLowerCase()), pick = of((v) => v === 'pick'), on = of((v) => v && v !== 'pick'), all = ASSISTS.length;
+  if (!pick.length && !on.length) return 'all off';
+  if (pick.length === all) return 'up to each player';
+  if (on.length === all) return 'all on for everyone';
+  return [on.length && `${and(on)} on for everyone`, pick.length && `${and(pick)} up to each player`, on.length + pick.length < all && 'the others off'].filter(Boolean).join(', ');
+}
+// the ones a player chose for a time (as: its laps' bits)
+const chosen = (r, as) => ASSISTS.filter(([k], i) => as & (1 << i) && r[k] === 'pick').map(([, t]) => t);
 // what the tournament's settings come to, in words
 function setWords(c) {
   const s = c.set, r = c.rules, out = [`Points: ${s.points.slice(0, 8).join('-')}${s.points.length > 8 ? '…' : ''}`];
@@ -35,8 +46,6 @@ function setWords(c) {
   const off = [r.gears === 0 && 'AT+ gearbox', r.tuning === 0 && 'speedrun tuning', r.instant === 0 && 'instant steering'].filter(Boolean);
   if (off.length) out.push(`not allowed: ${and(off)}`);
   const on = [r.ghosts && c.mode !== 'async' && 'ghost players', r.gofast && 'GOFAST', r.cheatCars === 'pick' ? 'cheat cars' : Number.isInteger(r.cheatCars) ? `everyone drives a ${carName('go' + String(r.cheatCars).padStart(2, '0'))}` : '', s.mods && 'Mods on'].filter(Boolean);
-  const aids = [r.aBrake && 'braking', r.aCollision && 'collision recovery', r.aTraction && 'traction', r.aLine && 'best line', r.aNav && 'navigator'].filter(Boolean);
-  if (aids.length) out.push(`driving assists allowed: ${and(aids)}`);
   return [...out, ...on].join(' · ');
 }
 const why = { out: 'out', dnf: 'not finished', left: 'left' };
@@ -50,10 +59,11 @@ const tryWords = (t) => (t.state === 'quit' ? TRY.quit[t.why] || 'quit' : TRY[t.
 //      act(do, more): the owner's buttons, replay(rp, name, cup, i): put a replay in the game (none: a download),
 //      join(code, locked) / joinHref(code), cont() / contHref: into its room, go on with it,
 //      remind: { on, blocked, set(on) } this browser's reminders for it (notify.js), none: it can't,
+//      chat(): to its chat (cupchat.js), further down on the page,
 //      box(i): a node to put under race i (the main page's car picker), note: a node under the title }
 export function drawCup(box, c, o = {}) {
   const st = (box._cup ||= { open: new Set(), id: '' });
-  if (st.id !== c.id) { st.open.clear(); st.id = c.id; st.said = ''; }
+  if (st.id !== c.id) { st.open.clear(); st.id = c.id; st.said = ''; st.ed = {}; }
   const focus = document.activeElement;
   if (box.contains(focus) && ['SELECT', 'INPUT'].includes(focus.tagName) && !o.force) { st.late = [c, o]; if (!st.wait) { st.wait = true; focus.addEventListener('blur', () => { st.wait = false; if (st.late) setTimeout(() => { const l = st.late; st.late = null; if (l) drawCup(box, ...l); }, 200); }, { once: true }); } return; }
   st.late = null;
@@ -92,7 +102,9 @@ export function drawCup(box, c, o = {}) {
   if (!o.room && mine?.cont) acts.append(o.cont ? btn(done ? 'Continue' : 'Open its room', o.cont, 'gold', 'Opens a room for it, for the players to come to') : link(done ? 'Continue' : 'Open its room', o.contHref || '#', 'gold'));
   if (!c.copy) acts.append(copyButton(c.id));
   if (o.remind && !over && (!o.room || c.state === 'paused' || (c.room?.mode === 'setup' && c.next))) acts.append(remindButton(o.remind, async));
-  head.append(line, acts); if (o.note) head.append(o.note);
+  const aids = el('p', { className: 'caids', title: 'The game sets this by itself for each race. Your own options come back afterwards.' }, el('b', { textContent: 'Driving assists: ' }), assistWords(c.rules));
+  if (o.chat) acts.append(btn('💬 Chat', o.chat, 'secondary', 'This tournament\'s chat, further down'));
+  head.append(line, aids, acts); if (o.note) head.append(o.note);
 
   // ---- the order on the road: at the last line each one crossed
   if (live && !over && live.race >= 0 && ['race', 'results'].includes(c.room?.mode)) {
@@ -141,7 +153,7 @@ export function drawCup(box, c, o = {}) {
     if (r.rows?.length) body.append(el('div', { className: 'tablewrap' }, el('table', { className: 'cres' }, el('tbody', {}, ...r.rows.map((x) => {
       const gap = x.place > 1 ? `+${secs(x.time - win.time)}` : '';
       return el('tr', { className: x.p === o.me ? 'me' : '' }, el('td', { className: 'pl', textContent: x.place ? String(x.place) : '–' }),
-        el('td', {}, who(x.p), el('small', { textContent: x.car ? carName(x.car) : '' })),
+        el('td', {}, who(x.p), el('small', { textContent: x.car ? carName(x.car) : '' }, ...(chosen(c.rules, x.as).length ? [el('span', { className: 'tag', textContent: 'AID', title: `Driving assists on: ${chosen(c.rules, x.as).join(', ')}` })] : []))),
         el('td', { className: 't' }, x.place ? clock(x.time) : why[x.why] || 'not finished', el('small', { textContent: gap })),
         el('td', { className: 't cl' }, x.best ? `best ${clock(x.best)}` : '', ...(r.fast === x.p ? [el('span', { className: 'tag race', textContent: 'fastest', title: 'the fastest lap of this race' })] : []), el('small', { textContent: x.laps.length ? x.laps.map(clock).join(' · ') : '' })),
         el('td', { className: 't' }, el('b', { textContent: `+${x.pts}` }), ...(x.mark ? [el('small', { textContent: x.mark === 'others' ? 'time from the others\' games' : 'the other game saw another time' })] : []), ...(x.slow ? [el('small', { className: 'warn', textContent: `game at ${x.slow} % speed`, title: 'This game ran slower than real time: a slow computer, or slowed down on purpose' })] : []),
@@ -196,10 +208,15 @@ export function drawCup(box, c, o = {}) {
       }
     } else if (async) {
       if (!over) {
-        const until = el('input', { type: 'datetime-local', value: local(c.set.until), ariaLabel: 'End' }); until.onchange = () => { const t = new Date(until.value).getTime(); if (t > Date.now()) act('until', { until: t }); };
-        const more = TRIES.filter((x) => x === 0 || (c.set.tries && x > c.set.tries)), sel = el('select', { ariaLabel: 'Tries per race', disabled: !c.set.tries }, el('option', { value: '', textContent: c.set.tries ? String(c.set.tries) : 'any number' }), ...(c.set.tries ? more.map((x) => el('option', { value: x, textContent: x ? String(x) : 'any number' })) : []));
-        sel.onchange = () => { if (sel.value !== '') act('tries', { tries: Number(sel.value) }); };
-        own.push(el('div', { className: 'ropts' }, el('label', {}, el('span', { textContent: 'Open until' }), until), el('label', {}, el('span', { textContent: 'Tries per race (only more)' }), sel)));
+        // (nothing changes before Save; what was picked stays over redraws)
+        const ed = (st.ed ||= {}), save = btn('Save', async () => { const x = diff(); st.ed = {}; save.disabled = true; for (const k of Object.keys(x)) await act(k, { [k]: x[k] }); }, 'gold');
+        const diff = () => ({ ...(ed.until && local(ed.until) !== local(c.set.until) ? { until: ed.until } : {}), ...(ed.tries !== undefined && ed.tries !== c.set.tries ? { tries: ed.tries } : {}) }), check = () => { save.disabled = !Object.keys(diff()).length; };
+        const until = el('input', { type: 'datetime-local', value: local(ed.until || c.set.until), ariaLabel: 'End' }); until.onchange = () => { const t = new Date(until.value).getTime(); if (t > Date.now()) ed.until = t; else { delete ed.until; until.value = local(c.set.until); } check(); };
+        const now = ed.tries ?? c.set.tries, sel = el('select', { ariaLabel: 'Tries per race' }, ...TRIES.filter((x) => !x || x >= (mine.most || 0) || x === c.set.tries).map((x) => el('option', { value: x, textContent: x ? String(x) : 'any number', selected: x === now })));
+        sel.onchange = () => { ed.tries = Number(sel.value); check(); };
+        check();
+        own.push(el('div', { className: 'ropts' }, el('label', {}, el('span', { textContent: 'Open until' }), until), el('label', { title: 'Not fewer than a player has used already' }, el('span', { textContent: 'Tries per race' }), sel)));
+        row.append(save);
         row.append(btn('End the tournament now', ask(done ? `End it now?${leads}` : 'End it before the first result? Then it is gone.', 'finish'), 'secondary'));
       }
     } else if (!over && !c.room && done) row.append(btn('End the tournament', ask(`End after ${done} of ${n} races?${leads}`, 'finish'), 'secondary'));
@@ -215,6 +232,8 @@ export function drawCup(box, c, o = {}) {
       own.push(fold('log', el('summary', { textContent: `Every try (${mine.log.length})` }), el('div', { className: 'tablewrap' }, el('table', { className: 'cres' }, el('tbody', {}, ...rows)))));
     }
   }
+
+  if (own.length && !o.room) own.unshift(el('h3', { className: 'minor', textContent: 'Your settings as the owner' }), el('p', { className: 'muted cown', textContent: 'Only you see this part.' }));
 
   const list = o.room && !over ? [fold('all', el('summary', { textContent: done ? `All races · ${done} of ${n} driven` : `The ${n} races` }), races)] : [el('h3', { className: 'minor', textContent: 'Races' }), races];
   const kids = [head, ...podium, ...board, ...list,
@@ -251,7 +270,7 @@ export function cupList(box, list, o = {}) {
   box.replaceChildren(...list.map((b) => {
     const state = b.state === 'ended' ? `over, ${b.driven} of ${b.races} races` : b.mode === 'async' ? `open until ${when(b.until)}` : b.room ? (b.room.mode === 'setup' ? (b.next > Date.now() ? `starts ${when(b.next)}` : 'starts soon') : `race ${b.room.race + 1} of ${b.races}, on now`) : b.driven ? `paused after ${b.driven} of ${b.races} races${b.next > Date.now() ? `, goes on ${when(b.next)}` : ''}` : b.next > Date.now() ? `starts ${when(b.next)}` : 'not started yet';
     return el('li', {}, el('a', { href: o.href(b.id) }, el('b', { textContent: b.name }), el('span', { className: `tag${b.room && b.state !== 'ended' ? ' race' : ''}`, textContent: b.weekly ? 'weekly' : b.mode === 'async' ? 'async' : 'online' }), ...(b.own && o.own ? [el('span', { className: 'tag', textContent: 'yours' })] : []),
-      el('small', { textContent: `${state} · ${plural(b.players, 'player')}` }), ...(b.lead ? [el('span', { className: 'clead' }, b.state === 'ended' ? '🏆 ' : 'leads: ', flagged(b.lead.n, b.lead.cc), ` ${b.lead.pts}`)] : [])));
+      el('small', { textContent: `${state} · ${plural(b.players, 'player')}${b.chat ? ` · 💬 ${b.chat}` : ''}` }), ...(b.lead ? [el('span', { className: 'clead' }, b.state === 'ended' ? '🏆 ' : 'leads: ', flagged(b.lead.n, b.lead.cc), ` ${b.lead.pts}`)] : [])));
   }));
 }
 
@@ -313,12 +332,15 @@ export function cupForm(o) {
   const box = (key, title, kids, text = '') => { const d = el('details', { className: 'assists', open: opened.has(key) }, el('summary', { textContent: title }), el('div', { className: 'ropts' }, ...kids), ...(text ? [el('p', { className: 'muted', textContent: text })] : [])); d.ontoggle = () => { if (d.open) opened.add(key); else opened.delete(key); }; return d; };
   const go = el('button', { type: 'submit', className: 'small', textContent: o.cup ? 'Save' : 'Create' });
   function draw() {
-    const a = f.mode === 'async', S = f.set, set = (k) => (v) => { S[k] = v; draw(); }, rule = (s) => field(s.label, s.opts, f.rules[s.key], (v) => { f.rules[s.key] = v; draw(); }, s.hint || '');
+    const a = f.mode === 'async', S = f.set, set = (k) => (v) => { S[k] = v; draw(); }, rule = (s) => {
+      const opts = a && s.alone ? [...s.opts, ...s.alone] : s.opts; if (!opts.some(([v]) => v === f.rules[s.key])) f.rules[s.key] = s.def;      // (only Async has it)
+      return field(s.label, opts, f.rules[s.key], (v) => { f.rules[s.key] = v; draw(); }, s.hint || '');
+    };
     const seg = el('div', { className: 'cmodes' }, ...[['online', 'Online', 'Everyone in one race, in a room. It can go on another day.'], ['async', 'Async', 'Each player drives alone, whenever they like, until the end date.']].filter(([m]) => o.modes.includes(m)).map(([m, t, x]) => {
       const b = el('button', { type: 'button', className: f.mode === m ? 'on' : '', ariaPressed: String(f.mode === m), onclick: () => { if (f.mode !== m) { f.mode = m; S.pts = m === 'async' ? 'c' : 'a'; draw(); } } }, el('b', { textContent: t }), el('small', { textContent: x })); return b; }));
     const top = el('div', { className: 'ropts' }, el('label', {}, el('span', { textContent: 'Name' }), name),
       ...(o.cup ? [] : [field('Races', [...PRESETS.map(([k, t]) => [k, t]), ...(preset === 'own' ? [['own', `Your own · ${plural(f.races.length, 'race')}`]] : [])], preset, (v) => { const p = PRESETS.find(([k]) => k === v); if (!p) return; preset = v; f.races = p[2]().map(blank); openRace = -1; draw(); })]),
-      ...(a ? [field('Tries per race', TRIES.map((x) => [x, x ? String(x) : 'As many as you like']), S.tries, set('tries'), 'How often each player may drive each race. The best time counts. It can be raised later, not lowered.'),
+      ...(a ? [field('Tries per race', TRIES.map((x) => [x, x ? String(x) : 'As many as you like']), S.tries, set('tries'), 'How often each player may drive each race. The best time counts. You can change it later.'),
         field('Open for', DAYS.map((x) => [x, plural(x, 'day')]), S.days || 7, set('days'), 'The end can be moved later.')]
         : [field('Break between races', [1, 2, 3, 5].map((x) => [x, `${plural(x, 'minute')} at most`]), S.brk, set('brk'), 'The next race starts earlier once everyone is ready.')]));
     const list = el('ol', { className: 'cedit' }, ...f.races.map((r, i) => {
@@ -337,7 +359,7 @@ export function cupForm(o) {
     const points = box('points', 'Points', [field('Points', [['a', '10-8-6-5-4-3-2-1'], ['b', '15-10-7-5-4-3-2-1'], ['c', '25-20-16-13-11-10-9…1 (15 places)']], S.pts, set('pts')), field('Fastest lap', [[0, 'No points'], [1, '1 point more'], [2, '2 points more']], S.fl, set('fl')),
       field('Last race', [[false, 'Counts like the others'], [true, 'Counts double']], S.last2, set('last2')), field('Races that don\'t count', [[0, 'None'], [1, 'Each player\'s worst'], [2, 'Each player\'s 2 worst'], [3, 'Each player\'s 3 worst']], S.drop, set('drop'), 'A race a player missed counts as one of their worst.')]);
     const G = (g) => spec.filter((s) => !s.race && s.group === g && !(a && ['ghosts', 'free'].includes(s.key))), on = a ? [] : [field('Joining later', [[true, 'Allowed, 0 points for races missed'], [false, 'Only who was in the first race']], S.join, set('join')), field('Who can continue it another day', [['owner', 'Only me'], ['any', 'Any player in it']], S.cont, set('cont'))];
-    const rules = box('rules', 'Rules', [...on, ...G('rules').map(rule)]), assists = box('assists', 'Driving assists', spec.filter((s) => s.assist).map(rule)), cheats = box('cheats', `Cheat codes${f.rules.gofast || f.rules.cheatCars !== 'off' ? ': on' : ''}`, G('cheats').map(rule));
+    const rules = box('rules', 'Rules', [...on, ...G('rules').map(rule)]), assists = box('assists', 'Driving assists', spec.filter((s) => s.assist).map(rule), `Off or on for everyone: the game sets it for each race.${a ? ' Players choose: a switch next to the car, and times driven with one get the tag AID.' : ''}`), cheats = box('cheats', `Cheat codes${f.rules.gofast || f.rules.cheatCars !== 'off' ? ': on' : ''}`, G('cheats').map(rule));
     const listed = el('input', { type: 'checkbox', checked: room.listed }); listed.onchange = () => { room.listed = listed.checked; };
     const who = o.cup || o.room ? [] : [el('div', { className: 'ropts' }, ...(a ? [] : [el('label', {}, el('span', { textContent: 'Room password' }), pass), field('Players at once', [2, 3, 4, 5, 6, 7, 8].map((x) => [x, String(x)]), room.max, (v) => { room.max = v; })]), el('label', { className: 'check' }, listed, a ? ' Show it among the open tournaments' : ' Show it in the room list'))];
     form.replaceChildren(...(o.modes.length > 1 ? [seg] : []), top, list, el('div', { className: 'cacts' }, add, el('span', { className: 'muted', textContent: `${plural(f.races.length, 'race')}, ${minutes(time)}${a ? ' of driving' : ' with the breaks'}` })), points, rules, assists, cheats, ...who,

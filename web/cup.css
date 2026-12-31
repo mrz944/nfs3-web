@@ -2,7 +2,7 @@
    The colours and fonts are the main page's (index.html :root; cup.html has its own copy). */
 .cup { font-size: 12px; } .cup h3.minor { margin: 16px 0 6px; }
 .chead { padding: 10px 12px; background: rgba(1, 6, 36, .6); box-shadow: inset 0 2px 0 var(--gold); }
-.cline { margin: 0 !important; font-size: 13px; color: #e2eaff; } .cline b { color: #fff; } .cline .cleft { font: 400 20px/1 var(--led); color: var(--gold); }
+.cline { margin: 0 !important; font-size: 13px; color: #e2eaff; } .cline b { color: #fff; } .caids { margin: 4px 0 0 !important; font-size: 12px; color: #c4d0fa; } .caids b { color: #e2eaff; } .cline .cleft { font: 400 20px/1 var(--led); color: var(--gold); }
 .cacts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
 .cup button.remind.on { color: var(--ok); }
 .cbtn { display: inline-block; font: 400 var(--btn); letter-spacing: 1px; text-transform: uppercase; text-decoration: none; color: #fff; padding: 6px 12px; clip-path: var(--notch); text-shadow: 2px 2px 0 #000820;
@@ -33,7 +33,7 @@
 .cbody { padding: 0 8px 8px; } .cup p.cday { margin: 12px 0 4px; color: var(--gold); font: 400 16px/1.2 var(--px); text-transform: uppercase; } .cday:first-child { margin-top: 0 !important; } .ctries { font-size: 11px; color: #b6c4f2; }
 .cup .warn { color: #ffb84a !important; } .cup .rpl { display: block; font-size: 11px; color: var(--gold); text-decoration: none; } .cup .rpl:hover { text-decoration: underline; } .cup .dimmed { opacity: .6; }
 .cup > details { margin-top: 12px; } .cup > details > summary { cursor: pointer; color: var(--gold); } .cset { font-size: 11px; margin-top: 12px !important; } .cstat { margin-bottom: 10px; }
-.cup .ropts { margin-top: 12px; }
+.cup .ropts { margin-top: 12px; } .cup .cown { margin: 0; }
 @media (max-width: 700px) {
   .ctable .cr, .ctable .cw { display: none; } .cres td.cl { display: none; }
   .crow { flex-wrap: wrap; } .crow > details { flex-basis: 100%; } .crow > button, .crow > .cbtn { margin: 0 0 6px 28px; } .crow > .cnone { margin: 0 0 6px 34px; }
@@ -52,3 +52,9 @@
 /* driving a race alone: the car, before it starts */
 .cdrive { margin-top: 6px; padding: 10px 12px; background: rgba(1, 6, 36, .75); box-shadow: inset 0 2px 0 var(--gold); } .cdrive .mbtn { margin-top: 10px; min-width: 200px; } .cdrive p { margin: 8px 0 0; }
 .csaid { margin-top: 10px; padding: 10px 12px; background: rgba(1, 6, 36, .75); box-shadow: inset 0 2px 0 var(--ok); font-size: 13px; } .csaid b { color: #fff; } .csaid.bad { box-shadow: inset 0 2px 0 var(--err); }
+/* the chat (cupchat.js) */
+.clines { height: 200px; overflow-y: auto; font-size: 12px; overflow-wrap: anywhere; } .clines:focus-visible { outline: 2px solid var(--gold); } .clines p { margin: 0; }
+.cchat .cl { position: relative; padding: 2px 24px 2px 0; } .cchat .cl time { color: #8c9bd6; font-size: 10px; margin-right: 6px; } .cchat .cl b { color: var(--sky); cursor: pointer; } .cchat .cl.me b { color: var(--gold); cursor: default; }
+.cchat .cl.sys { color: var(--muted); font-style: italic; } .cchat .cl.mention { background: rgba(255, 216, 0, .12); }
+.cchat .cdel { position: absolute; right: 0; top: 0; min-width: 0; padding: 2px 6px; font: 11px/1.2 var(--ui); color: var(--muted); background: none; border: 0; clip-path: none; box-shadow: none; text-shadow: none; cursor: pointer; opacity: .55; } .cchat .cdel:hover, .cchat .cdel:focus-visible { color: var(--err); background: none; opacity: 1; }
+.csay { display: flex; gap: 6px; margin-top: 8px; } .csay[hidden] { display: none; } .csay input { flex: 1; min-width: 0; background: rgba(1, 6, 36, .9); color: #fff; border: 0; padding: 7px 9px; font: 13px var(--ui); box-shadow: inset 0 0 0 1px #3c56c8; } .csay input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--gold); } .cchat .cnote { margin: 8px 0 0; font-size: 11px; }

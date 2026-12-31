@@ -3,7 +3,7 @@
 // Dev only, no browser and no game:
 //   node tools/cuptest.mjs [points|online|break|async|dates]      (without: all, one after another)
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handleUpgrade, LIMIT, servedBuild, setCups, setPlayers } from '../web/relay.mjs';
@@ -332,13 +332,21 @@ async function async_() {
   bad(3, 100, { car: 'go12' }, 'another car'); bad(3, 100, { laps: [{ ticks: 3000, f: 1024, car: 'diab', as: 1 }, { ticks: 3000, f: 1024, car: 'diab', as: 1 }] }, 'assists'); bad(3, 100, { took: 60 }, 'clock'); bad(3, 100, { laps: lapsOf(100, 1, 'diab') }, 'fit together');
   check(!view(id).cup.races[3].rows, 'none of them in the standings'); r = go('panna', id, 2, 240, { f: 1024 | 1 | 4 }); check(r.place === 1, 'night, backward, 4 laps: right'); r = go('panna', id, 1, 100, { car: 'fm50' }); check(r.place === 1, 'the one car for everyone');
   id = make({ mods: true }, { rules: { gofast: 1, cheatCars: 'pick', aBrake: 1 } }); r = go('panna', id, 0, 100, { f: 1024 | 64 | 128, car: 'go03' }); check(r.place === 1, 'mods and cheat cars where they are allowed');
+  say('async: driving assists: off, on for everyone, up to each player');
+  const aided = (as) => ({ laps: lapsOf(100, 2, 'diab', 1024 | (as ? 2048 : 0)).map((l) => ({ ...l, as })) });
+  id = make({ tries: 0 }, { rules: { aBrake: 1, aTraction: 'pick', aLine: 'pick', aNav: 'maybe' } }); v = view(id).cup;
+  check(v.rules.aBrake === 1 && v.rules.aTraction === 'pick' && v.rules.aCollision === 0 && v.rules.aNav === 0, 'kept as set');
+  r = go('panna', id, 0, 100, aided(1 | 4)); check(r.place === 1 && r.drive.race.aTraction === 'pick', `with traction: ${JSON.stringify(r)}`); r = go('pbert', id, 0, 100, aided(1)); check(r.place === 2, 'without');
+  v = view(id).cup; check(v.races[0].rows[0].as === 5 && v.races[0].rows[1].as === 1, 'the results say which'); r = go('pcarl', id, 0, 100, aided(4 | 2)); check(r.bad === 'driving assists', 'one that is off: doesn\'t count');
+  check(createCups(dir, { players: fakePlayers }).get(id).rules.aTraction === 'pick', 'and after a restart');
+  check(cleanSetup({ ...setup(3), mode: 'online', rules: { aTraction: 'pick', aBrake: 1 } }).rules.aTraction === 0, 'online: the same for everyone, so off or on only');
   say('async: best of several tries, the same time, a slow game');
   id = make({ tries: 3 }); go('panna', id, 0, 100); r = go('panna', id, 0, 98); check(r.best && r.was === 100 * 64, 'better'); r = go('panna', id, 0, 99); check(!r.best && view(id).cup.races[0].rows[0].time === 98 * 64, 'the best one counts'); check(c.get(id).tries.filter((x) => x.laps).length === 1, 'only its laps are kept');
   t += 1000; r = go('pbert', id, 0, 98, { pace: 80 }); v = view(id).cup; check(v.races[0].rows[0].p === 'panna' && v.races[0].rows[1].slow === 80, 'the same time: first come; a slow game is marked');
   say('async: a time struck out and put back');
   const tid = v.races[0].rows[0].id; post('powner', { do: 'strike', id, try: tid }); v = view(id).cup; check(v.races[0].rows[0].p === 'pbert' && v.races[0].rows[1].time === 99 * 64, 'the next best counts'); post('powner', { do: 'strike', id, try: tid, on: false }); check(view(id).cup.races[0].rows[0].p === 'panna', 'put back');
-  say('async: more tries, a later end, never fewer');
-  check(post('powner', { do: 'tries', id, tries: 2 })[0] === 409 && post('powner', { do: 'tries', id, tries: 5 })[0] === 200 && post('powner', { do: 'tries', id, tries: 0 })[0] === 200 && post('powner', { do: 'tries', id, tries: 10 })[0] === 409, 'only up');
+  say('async: more or fewer tries, never fewer than used; a later end');
+  check(view(id, 'powner').me.most === 3 && post('powner', { do: 'tries', id, tries: 2 })[1].error === 'used' && post('powner', { do: 'tries', id, tries: 5 })[0] === 200 && post('powner', { do: 'tries', id, tries: 0 })[0] === 200 && post('powner', { do: 'tries', id, tries: 3 })[0] === 200 && post('powner', { do: 'tries', id, tries: 4 })[0] === 409, 'up, and back down to what was used');
   const until = view(id).cup.set.until; post('powner', { do: 'until', id, until: until + D }); check(view(id).cup.set.until === until + D, 'later'); check(post('panna', { do: 'until', id, until: until + 2 * D })[0] === 403, 'by its owner');
   say('async: the end date in the middle of a race, late results, results twice');
   id = make({}, {}, 2); go('panna', id, 0, 100); const end = view(id).cup.set.until; t = end - 60e3; let [, l1] = post('pbert', { do: 'drive', id, race: 0 }); post('pbert', { do: 'go', id, try: l1.try }); t = end + 5e3; c.sweep(); check(view(id).cup.state === 'open', 'somebody is still driving'); check(post('pcarl', { do: 'drive', id, race: 0 })[1].error === 'over', 'nobody starts any more');
@@ -348,6 +356,16 @@ async function async_() {
   names.set('panna2', 'Anna2'); id = make({ tries: 5 }); go('panna', id, 0, 100); go('panna2', id, 0, 90); go('pbert', id, 0, 95); alias.set('panna2', 'panna'); fakePlayers.version++; v = view(id).cup; check(v.races[0].rows.length === 2 && v.races[0].rows[0].p === 'panna', 'two keys, one player now'); gone.add('pbert'); fakePlayers.version++; check(view(id).cup.players[view(id).cup.races[0].rows[1].p].n === 'a player', 'a deleted player has no name'); gone.delete('pbert');
   check(post('powner', { do: 'finish', id })[0] === 200 && view(id).cup.state === 'ended' && view(id).cup.how === 'owner', 'ended'); check(post('pbert', { do: 'drive', id, race: 1 })[1].error === 'over', 'over is over'); check(post('powner', { do: 'back', id, try: 'x' })[0] === 409, 'and stays as it is');
   id = make(); const [, g] = post('powner', { do: 'finish', id }); check(g.gone && post('pbert', { do: 'view', id })[0] === 404, 'nothing driven: gone'); id = make(); go('panna', id, 0, 100); check(post('panna', { do: 'delete', id })[0] === 403 && post('powner', { do: 'delete', id })[0] === 200 && !c.get(id), 'deleted by its owner only');
+  say('chat: who writes, who deletes, speed, words, a restart, the end');
+  id = make(); const say1 = (who, text) => { t += 1500; return post(who, { do: 'say', id, text }); }, chat = (who, v) => post(who, { do: 'chat', id, v })[1].chat;
+  check(chat('pnobody').lines.length === 0, 'empty'); let [cs, cr] = say1('panna', '  hello\u202e  all '); check(cs === 200 && cr.chat.lines[0].text === 'hello all' && cr.chat.lines[0].p === 'panna' && cr.chat.lines[0].cc === 'PL', 'written, cleaned: ' + JSON.stringify(cr));
+  const seen = cr.chat.v; check(!chat('pbert', seen).lines && chat('pbert').lines.length === 1 && chat('pbert').me === 'pbert', 'only what is new'); say1('pbert', 'hi panna'); check(chat('panna', seen).lines.length === 2, 'something new: all of it');
+  check(post('pbert', { do: 'say', id, text: 'at once' })[0] === 429, 'a line a second'); t += 1500; check(post('pbert', { do: 'say', id, text: 'hi panna' })[0] === 429, 'the same again'); check(post('pbert', { do: 'say', id, text: '   ' })[0] === 429, 'nothing'); check(/^\*+ you$/.test(say1('pcarl', 'n4zi you')[1].chat.lines.at(-1).text), 'words');
+  const [l0, l1x] = chat('panna').lines; check(post('pbert', { do: 'unsay', id, line: l0.i })[0] === 403 && post('pbert', { do: 'unsay', id, line: l1x.i })[0] === 200 && chat('panna').lines.length === 2, 'only their own'); check(chat('powner').mod && !chat('panna').mod && post('powner', { do: 'unsay', id, line: l0.i })[1].chat.lines.length === 1, 'the owner: any');
+  c.keeper('pbert'); check(chat('pbert').mod, 'the site\'s keeper too'); c.keeper('');
+  check(createCups(dir, { players: fakePlayers, clock }).act({ do: 'chat', id }, '1.1.1.1', '')[1].chat.lines.length === 1 && view(id).cup.name, 'there after a restart'); check(c.brief(c.get(id)).chat === 1, 'counted in the lists');
+  for (let k = 0; k < 215; k++) { t += 4000; post('panna', { do: 'say', id, text: 'line ' + k }); } check(chat('panna').lines.length === 200 && chat('panna').lines.at(-1).text === 'line 214', 'the newest 200');
+  go('panna', id, 0, 100); post('powner', { do: 'finish', id }); check(say1('panna', 'well done')[0] === 200, 'after the end'); t += 8 * D; check(say1('panna', 'still?')[0] === 409 && chat('panna').closed, 'closed after a week'); check(existsSync(join(dir, id + '.chat.json')), 'a file of its own'); post('powner', { do: 'delete', id }); check(!existsSync(join(dir, id + '.chat.json')), 'deleted with it');
   say('limits: tries a day, tournaments at once and an hour; lists');
   CUP.day = 3; id = make({ tries: 0 }); for (let k = 0; k < 3; k++) go('panna', id, 0, 100 - k); check(go('panna', id, 0, 90).error === 'day', 'enough for today'); t += D; check(go('panna', id, 0, 90).ok, 'tomorrow again'); CUP.day = 50;
   CUP.open = c.cups.size; const [s1, m1] = post('powner', { do: 'make', cup: { ...setup(2), mode: 'async' } }); CUP.open = 2; const [s2, m2] = post('powner', { do: 'make', cup: { ...setup(2), mode: 'async' } }); check(s2 === 429 && /aren't over/.test(m2.text), `not too many at once (${s1})`); CUP.open = 1000;

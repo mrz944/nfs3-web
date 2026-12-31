@@ -6,8 +6,8 @@
 // in the browser's storage), so they follow the Mods switch and nothing from the game is in this
 // file.
 
-import { CARS as CAR_NAMES, carName } from './names.js';
-import { drawCup, raceForm } from './cup.js';
+import { ASSISTS, CARS as CAR_NAMES, carName } from './names.js';
+import { assistWords, drawCup, raceForm } from './cup.js';
 
 const CLASS = ['A', 'B', 'C'];
 const NOT_IN_PURSUIT = ['opp', 'oppSkill', 'oppCar'];    // Hot Pursuit: the players and AI cops, no AI racers
@@ -566,13 +566,20 @@ export function setupRoom(d) {
       if (!all && r.cheatCars === 'pick') sel.append(el('optgroup', { label: 'Cheat cars' }, ...GO_CARS.map((c) => el('option', { value: c, textContent: goName(c), selected: c === cheat }))));
       sel.onchange = () => { const v = sel.value; if (GO_CAR.test(v)) mine.cheat = v; else { mine.cheat = ''; mine.car = mine.pick = v; mine.color = mine.pickColor = 0; } saveMine(); draw1(); };
       tr.onchange = () => { mine.trans = tr.value; saveMine(); };
+      // the driving assists that are up to the player; the rest is the tournament's
+      const aids = ASSISTS.filter(([k]) => r[k] === 'pick').map(([k, t]) => {
+        const s = el('select', {}, ...[['', 'Off'], ['1', 'On']].map(([v, x]) => el('option', { value: v, textContent: x, selected: !!mine.assists?.[k] === !!v })));
+        s.onchange = () => { mine.assists = { ...mine.assists, [k]: s.value ? 1 : 0 }; saveMine(); };
+        return el('label', {}, el('span', { textContent: t }), s);
+      });
       const cols = cars?.[all || cheat || mine.car]?.colors || []; if (cols.length && mine.color >= cols.length) mine.color = 0;
-      node.replaceChildren(el('div', { className: 'ropts' }, el('label', {}, el('span', { textContent: 'Car' }), sel), el('label', {}, el('span', { textContent: 'Gearbox' }), tr)),
-        ...(cols.length ? [el('div', { className: 'colors' }, el('span', { textContent: 'Colour' }), el('div', { className: 'swatches' }, ...cols.map((c, i) => el('button', { type: 'button', className: 'sw' + (i === mine.color ? ' on' : ''), title: `Colour ${i + 1}`, ariaLabel: `Colour ${i + 1}`, ariaPressed: String(i === mine.color), onclick: () => { mine.color = i; if (mine.car === mine.pick) mine.pickColor = i; saveMine(); draw1(); } }, swatch(c)))))] : []));
+      node.replaceChildren(el('div', { className: 'ropts' }, el('label', {}, el('span', { textContent: 'Car' }), sel), el('label', {}, el('span', { textContent: 'Gearbox' }), tr), ...aids),
+        ...(cols.length ? [el('div', { className: 'colors' }, el('span', { textContent: 'Colour' }), el('div', { className: 'swatches' }, ...cols.map((c, i) => el('button', { type: 'button', className: 'sw' + (i === mine.color ? ' on' : ''), title: `Colour ${i + 1}`, ariaLabel: `Colour ${i + 1}`, ariaPressed: String(i === mine.color), onclick: () => { mine.color = i; if (mine.car === mine.pick) mine.pickColor = i; saveMine(); draw1(); } }, swatch(c)))))] : []),
+        ...(aids.length === ASSISTS.length ? [] : [el('p', { className: 'muted', textContent: aids.length ? `The other driving assists are ${ASSISTS.some(([k]) => r[k] && r[k] !== 'pick') ? 'the tournament\'s' : 'off'}.` : `Driving assists: ${assistWords(r)}. The game sets this by itself.` })]));
     };
     draw1();
     if (!cars) gameCars(d.gameDir).then((c) => { if (c) { cars = c; draw1(); } }).catch(() => {});
-    return { node, get: () => ({ car: (r.cheatCars === 'pick' && GO_CAR.test(mine.cheat || '') ? mine.cheat : '') || mine.car, trans: mine.trans, color: mine.color }) };
+    return { node, get: () => ({ car: (r.cheatCars === 'pick' && GO_CAR.test(mine.cheat || '') ? mine.cheat : '') || mine.car, trans: mine.trans, color: mine.color, assists: { ...mine.assists } }) };
   }
   return {
     picker, draw, overlayOn: () => { if (net.id) overlayBox().hidden = false; }, carFor: () => ({ ...mine }),

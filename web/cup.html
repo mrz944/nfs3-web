@@ -44,6 +44,7 @@
   .home { font: 700 16px/1.2 var(--px); font-style: italic; text-transform: uppercase; text-decoration: none; color: var(--gold); text-shadow: 2px 2px 0 #00062a; }
   .panel { clip-path: var(--notch); background: linear-gradient(180deg, rgba(14, 34, 128, .94), rgba(5, 14, 74, .95) 160px, rgba(3, 9, 52, .96)); }
   .ph { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 8px 14px 10px; background: linear-gradient(90deg, var(--gold), var(--amber) 38%, rgba(255, 156, 0, 0)) 0 100% / 100% 2px no-repeat, linear-gradient(90deg, #2446cc, #132c94 50%, rgba(10, 26, 104, .5)); }
+  .ph h2 { margin: 0; font: 700 16px/1.2 var(--px); font-style: italic; text-transform: uppercase; color: var(--gold); text-shadow: 2px 2px 0 #00062a; } #chatbox { margin-top: 14px; }
   .ph h1 { margin: 0; font: 700 24px/1.15 var(--px); font-style: italic; text-transform: uppercase; color: var(--gold); text-shadow: 2px 2px 0 #00062a; overflow-wrap: anywhere; } .pb { padding: 12px 14px 14px; }
   @media (max-width: 480px) { .ph h1 { font-size: 16px; } .pb { padding: 10px; } main { padding-left: 10px; padding-right: 10px; } }
   h3.minor { margin: 0 0 6px; font: 400 16px/1.2 var(--px); color: #fff; text-transform: uppercase; } h3.minor::before { content: "» "; color: var(--gold); }
@@ -65,12 +66,17 @@
     <div class="pb"><div id="cup" class="cup" data-id="%ID%"><p class="muted">%TEXT%</p></div></div>
   </section>
   <p class="muted" id="note"></p>
+  <section class="panel" id="chatbox" hidden><div class="ph"><h2>Chat</h2></div><div class="pb"><div id="chat"></div></div></section>
 </main>
 <script type="module">
   import { drawCup } from './cup.js';
+  import { cupChat } from './cupchat.js';
   import { loadNotify, onNotify, reminder } from './notify.js';
   const box = document.getElementById('cup'), id = box.dataset.id, note = document.getElementById('note');
   let key = null; try { key = JSON.parse(localStorage.getItem('nfs3.player') || 'null')?.k || null; } catch {}
+  // (writing needs a player: a name is chosen on the main page)
+  const chat = cupChat(document.getElementById('chat'), { key: () => key, name: () => { try { return localStorage.getItem('nfs3.name') || ''; } catch { return ''; } }, shown: () => true,
+    join: Object.assign(document.createElement('a'), { href: `/#cup=${id}`, textContent: 'To write, open it on the game\'s page and enter your name there' }) });
   let timer = 0, title = '', draw = () => {};
   async function load() {
     clearTimeout(timer);
@@ -78,13 +84,14 @@
     try {
       const r = key ? await fetch('/__cup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: 'view', id, k: key }) }) : await fetch(`/__cup?id=${id}`, { cache: 'no-store' });
       const d = await r.json();
-      if (r.status === 404) { box.textContent = 'This tournament is not here any more: its owner deleted it, or no race of it was ever driven.'; return; }
+      if (r.status === 404) { box.textContent = 'This tournament is not here any more: its owner deleted it, or no race of it was ever driven.'; document.getElementById('chatbox').hidden = true; return; }
+      document.getElementById('chatbox').hidden = false; chat.show(id);
       const c = d.cup;
       document.getElementById('name').textContent = c.name;
       const k = document.getElementById('kind'); k.textContent = c.mode === 'async' ? 'Async' : 'Online'; k.className = 'tag';
       if (!title) title = document.title;
       const at = performance.now();
-      draw = () => drawCup(box, c, { me: d.me?.p, mine: d.me && { ...d.me, own: false }, at, remind: reminder(id, () => key, () => { note.textContent = 'Your browser did not allow notifications for this site.'; }), joinHref: (code) => `/#room=${code}`, contHref: `/#cup=${c.id}`, driveHref: (i) => `/#cup=${c.id}&race=${i + 1}` });
+      draw = () => drawCup(box, c, { me: d.me?.p, mine: d.me && { ...d.me, own: false }, at, chat: () => chat.go(), remind: reminder(id, () => key, () => { note.textContent = 'Your browser did not allow notifications for this site.'; }), joinHref: (code) => `/#room=${code}`, contHref: `/#cup=${c.id}`, driveHref: (i) => `/#cup=${c.id}&race=${i + 1}` });
       draw();
       note.replaceChildren(...(d.me?.own ? [Object.assign(document.createElement('a'), { href: `/#cup=${c.id}`, textContent: 'It is yours: change, end or delete it on the game\'s page' })] : c.mode === 'async' && c.state === 'open' ? ['To drive, you need a computer or phone that runs the game: it is free, in the browser, and downloads once.'] : []));
       next = c.state === 'ended' ? 0 : c.room ? 5e3 : c.on ? 15e3 : 60e3;
