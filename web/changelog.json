@@ -12,7 +12,10 @@
       ["fixed", "Online rooms: the race no longer starts without the room's owner when the other players are ready first. It waits for them, unless they do nothing in the room for 2 minutes."],
       ["new", "The Weekly Cup: four races every week, driven alone whenever you like, with three tries each. It is on the start page, and the winner is posted in #tournaments on Discord."],
       ["new", "Tournaments: Remind me, a button on a tournament's page and in its room. You get a notification before it goes on or ends, and one with the result."],
-      ["improved", "Tournaments: the owner of an online one can set when it starts or goes on."]
+      ["improved", "Tournaments: the owner of an online one can set when it starts or goes on."],
+      ["new", "Every tournament has its own chat, on its page and behind its link."],
+      ["new", "Tournaments: the page now says which driving assists are on. In Async ones the owner can leave each assist up to the players: a switch next to the car, and an AID tag on times driven with one."],
+      ["improved", "Tournaments: the owner's settings change only with Save, and the tries per race can go down again, but not below what a player has used."]
     ] },
     { "date": "2026-12-30", "items": [
       ["new", "Stats: a new tab with players, online players and races, hour by hour over the last 24 hours and day by day over the last 7."],
