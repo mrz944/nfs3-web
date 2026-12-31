@@ -204,18 +204,19 @@ await test('Ready does not come along into another room on the same socket', asy
   void c;
 });
 
-await test("Quick Race skips a room whose player is in the game from the game's own menus", async (mk) => {
-  const [a, b, q] = [await mk('Anna'), await mk('Bert'), await mk('Quin')];
-  await a.welcome({ t: 'create', room: { name: 'busy', listed: true }, name: 'Anna', mods: false });
-  a.send({ t: 'state', state: 'game' });                         // Play, not the room's launch
+await test('Quick Race: a room whose player drives alone, after the rooms where nobody does, never one that races', async (mk) => {
+  const [a, b, c, q] = [await mk('Anna'), await mk('Bert'), await mk('Cara'), await mk('Quin')];
+  const quick = async () => { q.send({ t: 'leave' }); await sleep(100); return (await q.welcome({ t: 'quick', name: 'Quin', mods: false })).room; };
+  await a.welcome({ t: 'create', room: { name: 'solo', listed: true }, name: 'Anna', mods: false });
+  await c.welcome({ t: 'hello', room: a.room, name: 'Cara', mustExist: true, mods: false });
+  a.send({ t: 'state', state: 'game' });                         // Start Game, not the room's launch
   await b.welcome({ t: 'create', room: { name: 'open', listed: true }, name: 'Bert', mods: false });
   await sleep(100);
-  const w = await q.welcome({ t: 'quick', name: 'Quin', mods: false });
-  check(w.room === b.room, `Quick Race chose ${w.room === a.room ? 'the room with a game running' : 'a new room'}`);
-  b.close(); await sleep(100);
-  q.send({ t: 'leave' }); await sleep(100);
-  const w2 = await q.welcome({ t: 'quick', name: 'Quin', mods: false });
-  check(w2.room !== a.room, 'with no other room, Quick Race still chose the room with a game running');
+  check(await quick() === b.room, 'the fuller room, with a player driving alone, came before the one that waits');
+  b.close(); q.send({ t: 'leave' }); await sleep(100);
+  check(await quick() === a.room, 'a new room instead of the one whose player drives alone');
+  q.send({ t: 'leave' }); c.send({ t: 'state', state: 'game' }); await sleep(100);
+  check(await quick() !== a.room, 'a room with two in the game');
 });
 
 await test('the room list: racing for a race, driving alone for one player in the game on their own', async (mk) => {

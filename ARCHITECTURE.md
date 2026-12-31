@@ -130,7 +130,7 @@ every game, and a client's own press takes a round trip to the host.
 - `web/relay.mjs` (mounted at `/net` by `serve.mjs`) keeps the rooms: name, optional password (salted
   SHA-256, in memory only), 2–8 players, listed or not. It also passes on WebRTC signalling, and the
   packets of players without a direct link. **Quick Race** joins the fullest listed room that is
-  waiting, or opens one. A room takes only players on its own build of the game.
+  waiting (one whose player drives alone only if there is no other), or opens one. A room takes only players on its own build of the game.
   A dropped connection can resume its place for 20 s, and an owner who reloads the page is owner again within 90 s.
   A player who opens the game on their own while the room waits doesn't make it a racing room: the list and
   the room say they are driving alone, and their game says who came, with a button back to the room (`drawCome`

@@ -289,14 +289,14 @@ class Client {
       this.enter(room, m.name, m.mods);
       if (room.listed) for (const f of onRoom) try { f(roomInfo(room)); } catch {}
     } else if (m.t === 'quick' && !this.id) {
-      // open to us: listed, no password, same game build, room left, not racing (nor anyone in it
-      // playing from the game's own menus), our Mods setting, and not one we were removed from
+      // open to us: listed, no password, same game build, room left, not racing, our Mods setting,
+      // and not one we were removed from. One whose player drives alone comes after the others: their
+      // game tells them we are here (room.js drawCome), but they may drive on
       const b = build(m.build), mods = !!m.mods, now = Date.now();
       const open = (r) => r.listed && !r.pass && (!r.build || !b || r.build === b) && r.members.size < r.max
-        && (r.phase === 'waiting' || r.phase === 'countdown') && !(r.kicked.get(this.p || this.label) > now)
-        && ![...r.members.values()].some((c) => c.state === 'game')
+        && !isRacing(r) && !(r.kicked.get(this.p || this.label) > now)
         && (r.mods != null ? r.mods === mods : [...r.members.values()].every((c) => c.mods == null || !!c.mods === mods));
-      const room = [...rooms.values()].filter(open).sort((x, y) => y.members.size - x.members.size || x.created - y.created)[0];
+      const room = [...rooms.values()].filter(open).sort((x, y) => inGame(x) - inGame(y) || y.members.size - x.members.size || x.created - y.created)[0];
       if (room) { this.enter(room, m.name, mods); return; }
       if (rooms.size >= LIMIT.rooms) return this.fail('busy', 'The server is full right now. Try again in a few minutes.');
       const name = cleanName(m.name) || 'Player';
