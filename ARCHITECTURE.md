@@ -144,6 +144,8 @@ every game, and a client's own press takes a round trip to the host.
   each player's car and Ready, chat, countdown and host. `web/room.js` draws it.
   - The countdown starts with 2 players ready: 20 s, 5 s more for each new Ready, 5 s once everyone is
     ready. The owner can hold it or start at once.
+  - It waits for the owner: while they aren't ready, it only runs out after 2 minutes in which they did
+    nothing in the room.
   - The host is the ready player whose slowest link to the others is the quickest, counting frame
     rate and links that go through TURN or the server. The owner can pick someone instead.
 - `runtime/autopilot.c` then walks the game's own menus on every machine: the host's game creates the

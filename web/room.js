@@ -177,7 +177,7 @@ export function setupRoom(d) {
     cheatBox.ontoggle = () => { cheatsOpen = cheatBox.open; };
     box.append(main, ruleBox, cheatBox, more);
     const owner = l.owner === net.id ? 'You set up the race.' : `${nameOf(l.owner)} sets up the race.`;
-    $('race-note').textContent = `${owner} The race starts by itself when the countdown ends, with these settings and ${everyone() ? `everyone in the same car: ${nameAll(everyone())}` : 'each player\'s own car'}.`;
+    $('race-note').textContent = `${owner} The race starts by itself when the countdown ends${l.owner === net.id ? ' (not without you, unless you are away)' : ''}, with these settings and ${everyone() ? `everyone in the same car: ${nameAll(everyone())}` : 'each player\'s own car'}.`;
   }
   function drawCar() {
     const sel = $('my-car');
@@ -361,10 +361,12 @@ export function setupRoom(d) {
     const l = L(); if (!l) return;
     const n = ids().length, r = readyIds().length, me = memberOf(net.id), cup = cupOn(), mode = cup?.room?.mode;
     const seat = l.launch?.seats?.includes(net.id);
+    const left = Math.ceil(net.countdownLeft / 1000);
     let text;
     if (cup && l.phase === 'countdown' && !l.held) { const s = Math.ceil(net.countdownLeft / 1000); text = `Next race in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} · ${r} of ${n} ready`; }
     else if (cup && l.phase === 'waiting') text = cup.room?.stuck ? `Waiting for ${cup.owner.n}: drive the race again, or skip it?` : n < 2 ? 'Waiting for players' : mode === 'wait' && cup.state !== 'paused' ? `${r} of ${n} ready · it goes on when 2 are ready` : `${r} of ${n} ready · ${net.isOwner ? 'start when everyone is here' : `${nameOf(l.owner)} starts the tournament`}`;
-    else if (l.phase === 'countdown') text = l.held ? `Countdown stopped by ${nameOf(l.owner)} · ${r} of ${n} ready` : `Race in ${Math.ceil(net.countdownLeft / 1000)} s · ${r} of ${n} ready`;
+    else if (l.phase === 'countdown') text = l.held ? `Countdown stopped by ${nameOf(l.owner)} · ${r} of ${n} ready`
+      : l.wait ? (net.isOwner ? `${r} of ${n} ready · they wait for you` : `${r} of ${n} ready · waiting for ${nameOf(l.owner)}${left > 30 ? '' : `, ${left} s more`}`) : `Race in ${Math.ceil(net.countdownLeft / 1000)} s · ${r} of ${n} ready`;
     else if (l.phase === 'launch') text = `Starting: ${nameOf(l.launch.host)} hosts`;
     else if (l.phase === 'racing') text = `Racing (${l.launch.seats.length} players)${seat ? '' : ': you are in the next race'}`;
     else if (n > 1 && n - driving().length < 2) text = `Waiting for ${listNames(driving())}, driving alone`;
@@ -384,7 +386,7 @@ export function setupRoom(d) {
     $('go-now').hidden = $('hold-cd').hidden = !!cup && l.phase !== 'countdown';
     if (start && cup.owner.p === d.myId()) $('owner-ctl').hidden = false;
     $('cup-start').hidden = !start; $('cup-start').disabled = r < 2; $('cup-start').textContent = cup?.races.some((x) => x.st === 'done') ? 'Continue the tournament' : 'Start the tournament';
-    $('go-now').disabled = r < 2;
+    $('go-now').disabled = r < 2; $('go-now').textContent = l.phase === 'countdown' && l.wait ? 'Start without me' : 'Start now';
     $('hold-cd').disabled = l.phase !== 'countdown';
     $('hold-cd').textContent = l.held ? 'Resume' : 'Wait';
     const h = hostGuess();
