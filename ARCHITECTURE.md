@@ -132,6 +132,9 @@ every game, and a client's own press takes a round trip to the host.
   packets of players without a direct link. **Quick Race** joins the fullest listed room that is
   waiting, or opens one. A room takes only players on its own build of the game.
   A dropped connection can resume its place for 20 s, and an owner who reloads the page is owner again within 90 s.
+- `/__live` (`web/serve.mjs`) says who is around, for the start page. `web/others.mjs` adds the counts of
+  the other games' sites, for the badges on the links to them: this server asks each site's own
+  `/__live?brief`, at most every 20 s and only while a page is open here. `tools/otherstest.mjs` tests it.
 - `web/lobby.mjs` keeps what a room says about its next race: the race settings and rules (`SPEC`),
   each player's car and Ready, chat, countdown and host. `web/room.js` draws it.
   - The countdown starts with 2 players ready: 20 s, 5 s more for each new Ready, 5 s once everyone is
