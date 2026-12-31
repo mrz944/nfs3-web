@@ -16,6 +16,12 @@
 //                                                                       <- {t:'phase', phase, left, held, launch}
 //   welcome carries all of it as `lobby` (lobbyState()), with the room's Mods setting (mods:
 //   true/false, null: any), which Ready needs.
+//   -> {t:'cup', do, ...}              the room's tournament (cups.mjs act), who may: its owner, or whoever runs the room
+//   -> {t:'lap', launch, lap, ticks, car}   a player's game, in a tournament's race: a lap finished
+//                                                                       <- {t:'cup', cup}  its view, null: none any more
+//                                                                       <- {t:'cuplive', live} / {t:'cupno', text}
+// A room can drive a tournament (room.cup, a drive object from cups.mjs): then the race settings come
+// from it, the countdown runs to the end of its breaks, and it hears of launches, results and leavers.
 
 // The game's online race settings, as its lobby menus offer them (game/fedata/menus/mainmult.mnu,
 // location.mnu, opponent.mnu, level.mnu; their lists in nfs3.exe's table at 0x5563e8, see
@@ -60,6 +66,9 @@ export const SPEC = [
   { key: 'aLine', label: 'Best line', opts: ONOFF, assist: true },
   { key: 'aNav', label: 'Navigator', opts: ONOFF, assist: true },
 ];
+// a tournament sets the first per race, the second for all its races (cups.mjs)
+export const raceKeys = ['type', 'track', 'laps', 'dir', 'mirror', 'night', 'weather', 'cls', 'opp', 'oppSkill', 'oppCar', 'traffic', 'cops', 'cars'];
+export const ruleKeys = SPEC.map((s) => s.key).filter((k) => !raceKeys.includes(k));
 export const DEFAULT_RACE = Object.fromEntries(SPEC.map((s) => [s.key, s.opts[0][0]]));
 const CAR = /^[a-z0-9]{2,8}$/;            // a car's folder name in gamedata/carmodel
 
@@ -140,28 +149,30 @@ const phaseMsg = (room) => ({
 export const sendPhase = (room) => toRoom(room, phaseMsg(room));
 export function lobbyState(room) {
   const { t, ...p } = phaseMsg(room);
-  return { ...p, mods: room.mods, race: room.race, chat: room.chat, spec: SPEC, results: room.results || null, members: Object.fromEntries(others(room).map((c) => [c.id, memberView(c)])) };
+  return { ...p, mods: room.mods, race: room.race, chat: room.chat, spec: SPEC, results: room.results || null, cup: room.cup?.view() || null, members: Object.fromEntries(others(room).map((c) => [c.id, memberView(c)])) };
 }
 export const cheatsOn = (r) => !!r.gofast || (r.cheatCars ?? 'off') !== 'off';
 // the browser's line about a room: the race, how many are ready, what's going on
 export const roomRace = (room) => ({
   phase: room.phase, ready: others(room).filter((c) => c.ready).length, type: room.race.type,
   track: room.race.track, laps: room.race.laps, dir: room.race.dir, mirror: room.race.mirror, night: room.race.night, weather: room.race.weather, cls: room.race.cls,
-  ...(cheatsOn(room.race) ? { cheats: true } : {}),
+  ...(cheatsOn(room.race) ? { cheats: true } : {}), ...(room.cup && room.cup.mode !== 'over' ? { cup: room.cup.raceNo() } : {}),
 });
 // the same in words, for the other games' pages, which don't know this game's tracks (others.mjs)
 export const raceText = (g) => ({ track: TRACKS[g.track], laps: g.laps, pursuit: g.type === 'pursuit',
-  more: [g.dir === 'back' && 'Backward', g.mirror && 'Mirrored', g.night && 'Night', g.weather && 'Weather', g.cls && g.cls !== 'any' && `Class ${g.cls}`, g.cheats && 'Cheat codes'].filter(Boolean) });
+  more: [g.cup && `Tournament, race ${g.cup.i} of ${g.cup.n}`, g.dir === 'back' && 'Backward', g.mirror && 'Mirrored', g.night && 'Night', g.weather && 'Weather', g.cls && g.cls !== 'any' && `Class ${g.cls}`, g.cheats && 'Cheat codes'].filter(Boolean) });
 
 // The countdown: it runs while 2 or more are ready. 20 s; +5 s for each new Ready (60 s at most
 // from its start); 5 s once everyone in the room is ready. The owner can stop it (hold) or start
 // at once (go: 3 s).
 // Mods change the cars, so everyone in a race needs the room's setting
 export const modsOk = (room, c) => room.mods == null || !!c.mods === room.mods;
-const ready = (room) => others(room).filter((c) => c.ready && c.state !== 'game' && modsOk(room, c));
+export const ready = (room) => others(room).filter((c) => c.ready && c.state !== 'game' && modsOk(room, c) && (!room.cup || room.cup.seatOk(c)));
 export function recount(room, added = false) {
   if (room.phase === 'launch' || room.phase === 'racing') return;
   const now = Date.now(), r = ready(room);
+  if (room.cup?.mode === 'break') { cupCount(room, r, now); return; }
+  if (room.cup && room.cup.mode !== 'over') { stopCount(room); if (room.cup.mode === 'wait' && r.length > 1) room.cup.ready?.(); return; }
   if (r.length < 2) {
     if (room.phase === 'countdown') { clearTimeout(room.timer); room.phase = 'waiting'; room.held = 0; say(room, 'Countdown stopped: fewer than 2 players ready.'); sendPhase(room); }
     return;
@@ -173,6 +184,19 @@ export function recount(room, added = false) {
   if (first) say(room, `${r.length} players ready: the race starts in ${Math.round((room.ends - now) / 1000)} seconds.`);
   schedule(room);
   sendPhase(room);
+}
+// a tournament's break: the countdown runs to its end, or 5 s once everyone in the room is ready
+function cupCount(room, r, now) {
+  const all = r.length > 1 && r.length === room.members.size, first = room.phase !== 'countdown';
+  if (first) { room.phase = 'countdown'; room.started = now; room.held = 0; }
+  if (!room.held && (first || all !== room.allReady)) room.ends = all ? Math.min(room.cup.breakEnds, now + 5e3) : Math.max(room.cup.breakEnds, now + 1e3);
+  room.allReady = all;
+  schedule(room);
+  sendPhase(room);
+}
+export function stopCount(room) {
+  if (room.phase !== 'countdown') return;
+  clearTimeout(room.timer); room.phase = 'waiting'; room.held = 0; sendPhase(room);
 }
 function schedule(room) {
   clearTimeout(room.timer);
@@ -198,11 +222,12 @@ export function go(room, by) {
 // The host: the ready player whose slowest link to the others is the shortest, counting each
 // member's reported round trips (net.js shareRtts), frame rate, and links that go through TURN or
 // this server (they stall more: docs/netcode-two-paths-plan.md). The owner's pin wins.
-export function pickHost(room, seats) {
+// from: who may host, everyone in the race (seats) unless a tournament says otherwise
+export function pickHost(room, from, seats = from) {
   if (room.pin && seats.includes(room.pin)) return room.pin;
   const info = (id) => room.members.get(id)?.info || {};
   let best = null;
-  for (const a of seats) {
+  for (const a of from) {
     let worst = 0;
     for (const b of seats) if (a !== b) {
       const r = info(a).rtt?.[b] ?? info(b).rtt?.[a];
@@ -223,8 +248,8 @@ export const LOBBY = { launchMs: 120e3, lateMs: 60e3, backMs: 90e3 };
 let launches = 0;
 function launch(room) {
   const seats = ready(room).map((c) => c.id);
-  if (seats.length < 2) { room.phase = 'waiting'; sendPhase(room); return; }
-  const host = pickHost(room, seats);
+  if (seats.length < 2) { room.phase = 'waiting'; sendPhase(room); room.cup?.onShort(); return; }
+  const host = pickHost(room, room.cup ? room.cup.hosts(seats) : seats, seats);
   room.launch = { id: `${Date.now().toString(36)}${(++launches).toString(36)}`, host, seats, race: { ...room.race }, at: Date.now() };
   room.raced = new Set();                                     // the seats whose game said its race was loaded
   room.phase = 'launch';
@@ -232,6 +257,7 @@ function launch(room) {
   for (const id of seats) { const c = room.members.get(id); if (c?.auto) { c.auto = 0; toRoom(room, { t: 'me', id, ...memberView(c) }); } }
   const name = room.members.get(host)?.name || 'someone';
   say(room, `The race is on: ${name} hosts, ${seats.length} players.`);
+  room.cup?.onLaunch(room.launch);
   sendPhase(room);
   // the race never got going: back to waiting
   clearTimeout(room.timer);
@@ -277,11 +303,13 @@ export function autoWord(room, c, st) {
   if (room.phase === 'launch' || room.phase === 'racing') gameState(room);
 }
 function raceOver(room, text) {
+  const l = room.launch, started = room.phase === 'racing';
   clearTimeout(room.timer);
   for (const id of room.launch?.seats || []) { const c = room.members.get(id); if (c) { c.ready = false; toRoom(room, { t: 'me', id, ...memberView(c) }); } }
   room.lastLaunch = room.launch || room.lastLaunch; room.launch = null; room.phase = 'waiting';
   say(room, text);
   sendPhase(room);
+  if (room.cup && l) room.cup.onOver(l, started);
   recount(room);
 }
 // The race's results, from a player's game (runtime/autopilot.c, Module.onRaceResults): every game
@@ -292,6 +320,7 @@ const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : lo);
 export function raceResults(room, c, m) {
   const l = [room.launch, room.lastLaunch].find((x) => x && x.id === m.launch);
   if (!l || !l.seats.includes(c.id) || !Array.isArray(m.players)) return;
+  room.cup?.onReport(c, l, m);
   const players = m.players.slice(0, 8).map((p, i) => ({
     name: String(p?.name ?? '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 16),
     car: typeof p?.car === 'string' && CAR.test(p.car.toLowerCase()) ? p.car.toLowerCase() : '',
@@ -320,6 +349,7 @@ export function memberLeft(room, c) {
     room.ownerId = next?.id || null; room.owner = next?.name || '';
     if (next) say(room, `${next.name} runs the room now.`);
   }
+  room.cup?.onLeft(c);
   if (room.launch) { room.launch.seats = room.launch.seats.filter((id) => id !== c.id); if (room.phase === 'racing' || room.phase === 'launch') gameState(room); }
   recount(room);
   if (room.members.size) sendPhase(room);

@@ -163,6 +163,7 @@ export function createReplays(dir, { players, laps }) {
   // replays no board needs: gone an hour after they came (a race's laps all arrive before it)
   function prune() {
     const keep = laps.bestRaces();
+    for (const id of cups?.replays() || []) keep.add(id);                   // and those of tournaments' times (cups.mjs)
     for (const id of [...have]) {
       if (keep.has(id)) continue;
       try { if (Date.now() - statSync(file(id)).mtimeMs < 3600e3) continue; unlinkSync(file(id)); } catch {}
@@ -171,5 +172,6 @@ export function createReplays(dir, { players, laps }) {
     laps.changed();
   }
   setInterval(prune, 3600e3).unref();
-  return { handlePost, handleGet, prune, has: (id) => have.has(id) };
+  let cups = null;
+  return { handlePost, handleGet, prune, setCups: (x) => { cups = x; }, has: (id) => have.has(id) };
 }

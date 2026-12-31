@@ -35,7 +35,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as createTcpServer } from 'node:net';
 import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { addChat, autoWord, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberBack, memberLeft, memberView, modsOk, raceChanged, raceResults, recount, roomRace, say, sendPhase, stopTimers } from './lobby.mjs';
+import { addChat, autoWord, changeMe, changeRace, chatLine, gameState, go, hold, lobbyInit, lobbyState, memberBack, memberLeft, memberView, modsOk, raceChanged, raceResults, ready, recount, roomRace, say, sendPhase, stopCount, stopTimers } from './lobby.mjs';
 
 const rooms = new Map();         // code -> Room
 const watchers = new Set();      // clients looking at the room browser
@@ -79,6 +79,16 @@ function buildServed(b) {
 // with or without a key. Without players (tests) everyone is just a name, as before.
 let players = null;
 export function setPlayers(x) { players = x; }
+// Tournaments (cups.mjs, set by serve.mjs): a room can drive one (room.cup)
+let cups = null;
+export function setCups(x) { cups = x; }
+const all = (room, o) => { const s = JSON.stringify(o); for (const c of room.members.values()) c.sendText(s); };
+const cupApi = {
+  say, ready, recount, stop: stopCount, free: recount,
+  setRace(room, race) { room.race = race; all(room, { t: 'race', race }); roomsChanged(); },
+  cup(room, cup) { all(room, { t: 'cup', cup }); roomsChanged(); },
+  live(room, live) { all(room, { t: 'cuplive', live }); },
+};
 
 // racing time per player (for the start page's board): one line per finished game session
 let playLog = null, onPlay = null;
@@ -259,7 +269,7 @@ class Client {
     const peers = [...room.members.values()].map((c) => ({ id: c.id, name: c.name, state: c.state, cc: c.cc }));
     room.members.set(this.id, this);
     if (!room.ownerId) { room.ownerId = this.id; room.owner = this.name; }
-    this.json({ t: 'welcome', id: this.id, room: room.code, info: roomInfo(room), peers, token: this.token, cc: this.cc, lobby: lobbyState(room) });
+    this.json({ t: 'welcome', id: this.id, room: room.code, info: roomInfo(room), peers, token: this.token, cc: this.cc, ...(cups ? { pid: cups.pid(this) } : {}), lobby: lobbyState(room) });
     for (const c of room.members.values()) if (c !== this) c.json({ t: 'join', id: this.id, name: this.name, cc: this.cc, me: memberView(this) });
     say(room, `${this.name} joined.`);
     memberBack(room, this);
@@ -284,9 +294,12 @@ class Client {
       // refused: who() said why
     } else if (m.t === 'create' && !this.id) {
       if (rooms.size >= LIMIT.rooms) return this.fail('busy', 'The server is full right now. Try again in a few minutes.');
+      const cup = m.cup ? this.cupFor(m.cup, !!m.mods, m.room?.listed !== false && !m.room?.password, cleanName(m.name)) : null;      // a tournament's room
+      if (cup === false) return;
       const room = newRoom(newCode(), m.room || {}, cleanName(m.name) || 'Player', build(m.build));
-      if (typeof m.mods === 'boolean') room.mods = m.mods;
+      if (typeof m.mods === 'boolean') room.mods = cup ? cup.set.mods : m.mods;
       this.enter(room, m.name, m.mods);
+      if (cup) { cups.attach(room, cup, cupApi); cupApi.cup(room, room.cup.view()); }
       if (room.listed) for (const f of onRoom) try { f(roomInfo(room)); } catch {}
     } else if (m.t === 'quick' && !this.id) {
       // open to us: listed, no password, same game build, room left, not racing, our Mods setting,
@@ -294,7 +307,7 @@ class Client {
       // game tells them we are here (room.js drawCome), but they may drive on
       const b = build(m.build), mods = !!m.mods, now = Date.now();
       const open = (r) => r.listed && !r.pass && (!r.build || !b || r.build === b) && r.members.size < r.max
-        && !isRacing(r) && !(r.kicked.get(this.p || this.label) > now)
+        && !isRacing(r) && (!r.cup || r.cup.open(this.p)) && !(r.kicked.get(this.p || this.label) > now)
         && (r.mods != null ? r.mods === mods : [...r.members.values()].every((c) => c.mods == null || !!c.mods === mods));
       const room = [...rooms.values()].filter(open).sort((x, y) => inGame(x) - inGame(y) || y.members.size - x.members.size || x.created - y.created)[0];
       if (room) { this.enter(room, m.name, mods); return; }
@@ -359,7 +372,7 @@ class Client {
       }
     } else if (m.t === 'race' && this.id) {
       const room = this.room;
-      if (room.ownerId !== this.id || room.phase === 'launch' || room.phase === 'racing') return;
+      if (room.ownerId !== this.id || room.phase === 'launch' || room.phase === 'racing' || (room.cup && room.cup.mode !== 'over')) return;
       const changed = changeRace(room.race, m.race);
       if (!changed.length) return;
       for (const c of room.members.values()) c.json({ t: 'race', race: room.race });
@@ -371,6 +384,10 @@ class Client {
       if (this.ready && !modsOk(this.room, this)) {              // Ready (or still) with the other Mods setting
         this.ready = false;
         this.json({ t: 'chat', line: { sys: true, ts: Date.now(), text: `This room races with Mods ${this.room.mods ? 'on' : 'off'}: turn them ${this.room.mods ? 'on' : 'off'} in Options to race here.` } });
+      }
+      if (this.ready && this.room.cup && !this.room.cup.seatOk(this)) {
+        this.ready = false;
+        this.json({ t: 'chat', line: { sys: true, ts: Date.now(), text: 'This tournament is only for the players who were in it from the first race. You can watch how it goes, or race when it is over.' } });
       }
       for (const c of this.room.members.values()) c.json({ t: 'me', id: this.id, ...memberView(this) });
       if (!!this.ready !== was) { say(this.room, `${this.name} is ${this.ready ? 'ready' : 'not ready'}.`); recount(this.room, this.ready); roomsChanged(); }
@@ -402,6 +419,20 @@ class Client {
       autoWord(this.room, this, st);
     } else if (m.t === 'results' && this.id) {
       raceResults(this.room, this, m);
+    } else if (m.t === 'lap' && this.id) {
+      this.room.cup?.onLap(this, m);
+    } else if (m.t === 'cup' && this.id && cups) {
+      const room = this.room;
+      if (m.do !== 'make') { room.cup?.act(this, m); return; }
+      // a new tournament in this room, from whoever runs it
+      if (room.ownerId !== this.id || room.phase === 'launch' || room.phase === 'racing') return;
+      if (room.cup && room.cup.mode !== 'over') return;
+      const cup = this.cupFor({ ...m.cup, id: undefined }, room.mods ?? !!this.mods, room.listed && !room.pass, this.name);
+      if (!cup) return;
+      if (room.cup) room.cup.drop();
+      if (room.mods == null) room.mods = cup.set.mods;
+      cups.attach(room, cup, cupApi); recount(room);
+      say(room, `${this.name} sets up a tournament.`); cupApi.cup(room, room.cup.view()); sendPhase(room);
     } else if (m.t === 'chat' && this.id) {
       const line = chatLine(this, m.text);
       if (line) addChat(this.room, line);
@@ -426,6 +457,20 @@ class Client {
       this.json({ t: 'pong', ts: m.ts });
     }
   }
+  // the tournament for a room of this member: a new one as they set it up, or theirs to go on with
+  // ({id}); false: it can't be (and they were told)
+  cupFor(x, mods, listed, name) {
+    const no = (error, more = {}) => { this.json(this.id ? { t: 'cupno', text: error } : { t: 'error', code: 'cup', error, ...more }); return false; };
+    if (!cups) return no('There are no tournaments here.');
+    name = this.playerName || name || 'Player';
+    const who = cups.pid({ p: this.p, name });
+    if (x.id) { const r = cups.resume(x.id, who); return r.error ? no(r.error, r.room ? { room: r.room } : {}) : r.c; }
+    const s = cups.setup(x);
+    if (!s) return no('A tournament has 2 to 20 races.');
+    const why = cups.mayMake(this.label, who); if (why) return no(why);
+    s.set.mods = !!mods;
+    return cups.make(s, { p: who, n: name, cc: this.cc }, listed);
+  }
   onBin(buf) {
     const from = this.binFor || this;                         // the network worker's socket speaks for its page
     if (!from.id || buf.length < 7) return;
@@ -449,7 +494,7 @@ class Client {
     Object.assign(old, { id: null, room: null, token: null, bin: null, binClient: null });
     old.close('replaced by a resumed connection');                 // if it was still open
     const peers = [...this.room.members.values()].filter((c) => c !== this).map((c) => ({ id: c.id, name: c.name, state: c.state, cc: c.cc }));
-    this.json({ t: 'welcome', resumed: true, id: this.id, room: this.room.code, info: roomInfo(this.room), peers, token: this.token, cc: this.cc, lobby: lobbyState(this.room) });
+    this.json({ t: 'welcome', resumed: true, id: this.id, room: this.room.code, info: roomInfo(this.room), peers, token: this.token, cc: this.cc, ...(cups ? { pid: cups.pid(this) } : {}), lobby: lobbyState(this.room) });
     console.log(`[relay] ${this.label} resumed ${this.id} (${this.name}) in ${this.room.code} after ${away} ms`);
     logNet({ ev: 'resume', id: this.id, n: this.name, ...(this.p ? { p: this.p } : {}), room: this.room.code, away, state: this.state });
   }
@@ -474,7 +519,7 @@ class Client {
     if (room.members.size) {
       if (!kicked) say(room, `${this.name} left.`);
       memberLeft(room, this);
-    } else { stopTimers(room); rooms.delete(room.code); }
+    } else { stopTimers(room); room.cup?.onGone(); rooms.delete(room.code); }
     console.log(`[relay] ${this.id} (${this.name}) left ${room.code}`);
     this.id = null; this.room = null;
     roomsChanged();

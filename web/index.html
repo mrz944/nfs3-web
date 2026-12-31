@@ -260,7 +260,7 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   .pill { font: 400 16px/1 var(--px); color: var(--muted); padding: 3px 8px; text-decoration: none; background: #020a38; text-transform: uppercase; clip-path: var(--notch); box-shadow: inset 0 0 0 2px #2c3c94; }
   .pill.ok { color: var(--ok); box-shadow: inset 0 0 0 2px #1f6a40; } .pill.ok::before { content: "■ "; }
   .pill.bad { color: var(--err); box-shadow: inset 0 0 0 2px #7a2a24; }
-  #online input, #online select, #name-dlg input { background: #010624; color: var(--text); border: 0; border-radius: 0; padding: 5px 7px; font: 13px var(--ui); width: 100%;
+  #online input, #online select, #cup-box select, #cup-box input, #name-dlg input { background: #010624; color: var(--text); border: 0; border-radius: 0; padding: 5px 7px; font: 13px var(--ui); width: 100%;
     box-shadow: inset 2px 2px 0 #000, inset -2px -2px 0 #34489c; }
   #online label { display: block; color: var(--muted); font: 400 16px/1.2 var(--px); text-transform: uppercase; }
   #online .check { display: flex; align-items: center; gap: 8px; align-self: end; padding-bottom: 6px; text-transform: none; font: 12px var(--ui); }
@@ -343,8 +343,9 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   #race-sub { color: #d0daff; font-size: 12px; }
   .ropts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
   @media (max-width: 640px) { #room-grid .rcol:last-child { order: -1; } }   /* phones: the players and the chat first */
-  #online .ropts label { font: 11px var(--ui); text-transform: none; color: var(--muted); display: grid; gap: 2px; }
-  #online .ropts select:disabled { opacity: 1; color: #d0daff; cursor: default; box-shadow: inset 0 0 0 1px #1c2a7a; appearance: none; }
+  :is(#online, #cup-box) .ropts label { font: 11px var(--ui); text-transform: none; color: var(--muted); display: grid; gap: 2px; }
+  :is(#online, #cup-box) .ropts select:disabled { opacity: 1; color: #d0daff; cursor: default; box-shadow: inset 0 0 0 1px #1c2a7a; appearance: none; }
+  #make-cup { margin-top: 8px; } .chd { margin-top: 10px !important; }
   .assists { margin-top: 8px; font-size: 12px; } .assists summary { cursor: pointer; color: var(--muted); } .assists .ropts { margin-top: 6px; }
   #race-note { font-size: 11px; margin: 8px 0 0; }
   #results table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -677,6 +678,7 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
   .mbtn .clnew { display: none; margin-left: auto; padding: 2px 5px 1px; font: 400 8px/1 var(--px); font-style: normal; color: #000; background: var(--gold, #ffd800); text-shadow: none; }
   .mbtn.fresh .clnew { display: inline-block; }
 </style>
+<link rel="stylesheet" href="cup.css">
 </head>
 <body>
 <div id="bg" aria-hidden="true"><canvas id="bgc" width="480" height="300"></canvas><div class="scan"></div></div>
@@ -809,6 +811,16 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
             </div>
             <p id="rooms-empty" class="muted">No open rooms right now: Quick Race opens one, and others' Quick Race finds it.</p>
             <button id="notify" class="small secondary" hidden>🔔 Notify me when people race</button>
+            <div class="bar">
+              <h3>Tournaments</h3>
+              <button id="show-cup" class="small secondary">+ Create Tournament</button>
+            </div>
+            <div id="cup-form" class="card cup" hidden></div>
+            <h3 class="minor chd" id="cups-mine-head" hidden>Yours</h3>
+            <ul id="cups-mine" class="cups"></ul>
+            <h3 class="minor chd" id="cups-rest-head" hidden>Others</h3>
+            <ul id="cups-rest" class="cups"></ul>
+            <p id="cups-none" class="muted">Several races with points: everyone in one race, or each player alone, whenever they like.</p>
           </section>
 
           <section id="inroom" hidden>
@@ -816,12 +828,18 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
               <h3 id="room-title"></h3>
               <button id="leave-room" class="small secondary">Leave Room</button>
             </div>
+            <div class="card cup" id="cup-card" hidden>
+              <div class="race-head"><b id="cup-room-name"></b><span class="tag race">Tournament</span></div>
+              <div id="cup-edit" hidden></div>
+              <div id="cup-room"></div>
+            </div>
             <div id="room-grid" hidden>
               <div class="rcol">
                 <div class="card" id="race-card">
                   <div class="race-head"><b id="race-track"></b><span id="race-sub"></span></div>
                   <div id="race-opts"></div>
                   <p id="race-note" class="muted"></p>
+                  <button id="make-cup" class="small secondary" hidden title="Several races with points and standings, under a link of their own">Make it a tournament</button>
                 </div>
                 <div class="card" id="car-card">
                   <h4>Your car</h4>
@@ -850,7 +868,7 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
             </div>
             <div id="ready-bar" hidden>
               <span id="cd-text"></span>
-              <span id="owner-ctl" hidden><button id="go-now" class="small secondary" title="Start the countdown's last 3 seconds now">Start now</button><button id="hold-cd" class="small secondary">Wait</button></span>
+              <span id="owner-ctl" hidden><button id="cup-start" class="small gold" hidden>Start the tournament</button><button id="go-now" class="small secondary" title="Start the countdown's last 3 seconds now">Start now</button><button id="hold-cd" class="small secondary">Wait</button></span>
               <button id="ready-btn" class="mbtn go">Ready</button>
             </div>
             <div id="share"><code id="share-link"></code><button id="copy-link" class="small secondary">Copy invite link</button></div>
@@ -868,6 +886,16 @@ if (location.protocol === 'http:' && /(^|\.)nfs3\.xyz$/.test(location.hostname))
             </table>
           </div>
           <p id="xrooms-empty" class="muted">No open rooms in the other games right now.</p>
+        </div>
+      </section>
+      </section>
+      <section class="screen" data-screen="cup" aria-label="Tournament" hidden>
+      <section class="panel">
+        <div class="ph"><h2 id="cup-name">Tournament</h2><span id="cup-kind" class="pill" hidden></span></div>
+        <div class="pb">
+          <p id="cup-msg" class="namehint ok" role="status" hidden></p>
+          <div id="cup-box" class="cup"></div>
+          <p><a href="#online" class="small-link">‹ Play Online</a></p>
         </div>
       </section>
       </section>

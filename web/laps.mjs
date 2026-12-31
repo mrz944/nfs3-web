@@ -54,7 +54,7 @@ const boardKey = (r, f) => `${r.track}:${f & FLAG.backward ? 'b' : 'f'}${f & APA
 const TOP = 20;
 // each car's class, from its carp.txt in the game ("Car Classification"); a car that isn't here
 // (Knockout, cars from mods) has none and is on the boards of all classes only
-const CLASS = Object.fromEntries(Object.entries({ A: 'diab elni fm50 jxjr lcop lstm merc peln scig', B: '456g corv cout f355 sr42 vcop walm', C: 'amd7 ffal hgts jxk8 jxkr sl60' })
+export const CAR_CLASS = Object.fromEntries(Object.entries({ A: 'diab elni fm50 jxjr lcop lstm merc peln scig', B: '456g corv cout f355 sr42 vcop walm', C: 'amd7 ffal hgts jxk8 jxkr sl60' })
   .flatMap(([c, l]) => l.split(' ').map((car) => [car, c])));
 export const CLASSES = ['A', 'B', 'C'];
 export const HIDE = { assists: 1, tuned: 2, gears: 4, instant: 8, weather: 16, mirrored: 32 };   // what the Open board can hide
@@ -191,7 +191,7 @@ export function createLaps(dir, players) {
       const m = b.get(key);
       if (better(r, m.get(o))) m.set(o, { o, r });
       if (!k.has(key)) k.set(key, new Map());
-      const km = k.get(key), c = (f & APART ? 0 : kindOf(r, f)) | (CLASSES.indexOf(CLASS[r.car]) + 1) << 6;
+      const km = k.get(key), c = (f & APART ? 0 : kindOf(r, f)) | (CLASSES.indexOf(CAR_CLASS[r.car]) + 1) << 6;
       if (!km.has(o)) km.set(o, []);
       const best = km.get(o);
       if (better(r, best[c])) best[c] = { o, r };

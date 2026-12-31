@@ -118,6 +118,8 @@ window.addEventListener('unhandledrejection', (e) => log('ERROR (promise)', e.re
 
 import { Net } from './net.js';
 import { setupRoom } from './room.js';
+import { setupTournaments } from './tournaments.js';
+import { carName, clock as lapTime, el, flag, flagged, trackName, TRACKS } from './names.js';
 
 const GAME_DIR = 'nfs3';
 const net = new Net();
@@ -1358,8 +1360,9 @@ function gameFatal(why) {
 // the game ended (crash or exit): say so over the game instead of leaving a frozen picture. It can't
 // race any more, so the place in the room is free again (the address keeps the room: a reload joins it)
 let gameDead = false;
+let tours = null;                          // tournaments (tournaments.js)
 function gameStopped(msg) {
-  gameDead = true;
+  gameDead = true; if (autoPlan?.solo) tours?.crashed();
   if (net.id) { log('online: the game stopped, leaving the room'); net.leave(); }
   status(msg, true);
   const el = $('log'); el.hidden = false; el.classList.add('overlay');
@@ -1431,7 +1434,7 @@ function park(on) {
   if (on) { releaseKeys?.(); try { document.exitPointerLock?.(); } catch {} }
   $('setup-wrap').hidden = !on; $('bg').hidden = !on;            // the page's backdrop again (the game hid it)
   $('hint').hidden = true; drawBadge();
-  if (on) { $('loading').hidden = true; showScreen('online'); scrollTo({ top: 0 }); }
+  if (on) { $('loading').hidden = true; $('start').disabled = !autoPlan?.solo; if (autoPlan?.solo) { status(''); tours?.parked(); } else showScreen('online'); scrollTo({ top: 0 }); }
   if (net.id) net.setState(on ? 'lobby' : 'game');
   if (!on) chatOverlayOn();
   onParked();
@@ -1440,10 +1443,11 @@ function autoBegin(mod) {
   if (!autoPlan || !mod?._rt_auto_start) { if (autoPlan) log('auto: this game build has no autopilot'); autoPlan = null; drawBadge(); return; }
   autoHold = true; autoGoAt = 0; autoGoPlayers = 0; autoState = AUTO.OFF;            // (not the last race's results any more)
   mod.ccall('rt_auto_start', null, ['number', 'number', 'string', 'number'], [autoPlan.role, autoPlan.seats, autoPlan.race, autoPlan.run]);
-  log(`auto: ${autoPlan.role === 1 ? 'hosting' : 'joining'} the room's race (${autoPlan.seats} players, ${autoPlan.race})`);
+  log(autoPlan.solo ? `auto: a tournament's race alone (${autoPlan.race})` : `auto: ${autoPlan.role === 1 ? 'hosting' : 'joining'} the room's race (${autoPlan.seats} players, ${autoPlan.race})`);
   drawBadge();
 }
 function autoText(s) {
+  if (autoPlan?.solo) return s === AUTO.MENUS ? 'Setting up the race…' : '';
   const host = autoPlan?.role === 1 ? null : net.peers.get(autoPlan?.host)?.name || 'the host';
   return s === AUTO.MENUS ? (host ? `Joining ${host}'s race…` : 'Creating the race…')
     : s === AUTO.CREATED ? 'Waiting for the others to join…'
@@ -1454,7 +1458,8 @@ function autoChanged(s) {
   const was = autoState;
   autoState = s; drawBadge();
   log('auto: state', s);
-  net.setAuto(s, autoPlan?.launch);
+  if (autoPlan?.solo) tours?.state(s); else net.setAuto(s, autoPlan?.launch);
+  if (s === AUTO.FAILED && autoPlan?.solo) { dropGame('The race didn\'t start by itself. No try was used: please try once more.', true); return; }
   // the race is over for this player (its results screen, or the game's menus after it): a
   // moment to see the finish, then the room
   if (s === AUTO.RESULTS || (s === AUTO.LOBBY && was === AUTO.RACING)) { clearTimeout(parkTimer); parkTimer = setTimeout(() => { parkTimer = 0; park(true); }, 2500); }
@@ -1481,6 +1486,47 @@ function autoCheckGo() {
   }
 }
 setInterval(autoCheckGo, 2000);
+// the game gets this player's place in the room as its network address: at its start, or before the
+// room's race when it was started for a race alone (a tournament's, tournaments.js)
+let netNode = null;
+function netGame() {
+  netNode = net.id;
+  gameMod.ccall('rt_net_set_node', null, ['string'], [net.id]); net.attach(gameMod);
+}
+// a race's settings (lobby.mjs) and this player's car as the game's autopilot takes them (runtime/autopilot.c):
+// the game's list positions: class A, B, C, unlimited; none, one, full grid; normal, aggressive; AI
+// cars none, class A, B, C; traffic on, off; gearbox manual, automatic
+// AI cars none when there are no AI opponents: the game's race menu (0x44be60) keeps the two in
+// step, and AI cars changing on their own to a class while opponents are none brings a full grid
+// my: { car, trans, color }; normal: the normal car to go with a cheat car (the game's own menus know
+// only those; the cheat car's number goes with it, runtime/cheats.c)
+function raceLine(r, my, normal) {
+  const pos = (v, list) => Math.max(0, list.indexOf(v)), opp = pos(r.opp, ['none', 'one', 'full']);
+  const race = [`type=${r.type === 'pursuit' ? 3 : 0}`, `track=${r.track | 0}`, `laps=${r.laps | 0}`, `back=${r.dir === 'back' ? 1 : 0}`, `mirror=${r.mirror ? 1 : 0}`, `night=${r.night ? 1 : 0}`, `weather=${r.weather ? 1 : 0}`,
+    `cls=${pos(r.cls, ['A', 'B', 'C', 'any'])}`, `opp=${opp}`, `skill=${pos(r.oppSkill, ['normal', 'aggressive'])}`,
+    `aicar=${opp ? pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1 : 0}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
+    `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
+  const go = Number.isInteger(r.cheatCars) ? r.cheatCars : r.cheatCars === 'pick' && /^go\d\d$/.test(my.car) ? Number(my.car.slice(2)) : -1;
+  const car = r.car || (go >= 0 || /^go\d\d$/.test(my.car) ? normal : my.car);
+  const me = [...(car ? [`car=${car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`,
+    // everyone's: whether the race waits for the network, the police and traffic, and the room's rules
+    `free=${r.free === 0 ? 0 : 1}`, ...(Number.isInteger(r.cops) ? [`cops=${r.cops}`, `cars=${r.traffic === 'on' ? r.cars | 0 : 0}`] : []), `ghosts=${r.ghosts ? 1 : 0}`,
+    `at=${r.gears === 0 ? 0 : 1}`, `tune=${r.tuning === 0 ? 0 : 1}`, `inst=${r.instant === 0 ? 0 : 1}`,
+    ...(r.gofast ? ['fast=1'] : []), ...((r.cheatCars ?? 'off') !== 'off' ? ['gos=1'] : []), ...(go >= 0 ? [`go=${go}`] : [])];
+  return { race, me };
+}
+// the game into this race: started, or in front again from behind the page
+function raceOn() {
+  // (the click earlier counts for the sound; fullscreen needs a click of its own: Alt+Enter)
+  if (!gameStarted && gameHere && !$('start').disabled) $('start').click();
+  else if (gameStarted && gameMod) {
+    // the game from the race before, waiting behind the room: in front again, and the autopilot
+    // takes it out of its results screen into the new race
+    park(false);
+    $('loading-text').textContent = autoText(AUTO.MENUS); $('loading').hidden = false;
+    autoBegin(gameMod);
+  }
+}
 
 async function start() {
   $('start').disabled = true;
@@ -1536,7 +1582,8 @@ async function start() {
       try {
         const r = JSON.parse(json);
         log('online: results', (r.players || []).map((p) => `${p.place}. ${p.name} ${p.done === 1 ? (p.time / 64).toFixed(2) + ' s' : p.done < 0 ? 'out' : `${p.laps} laps`}`).join(' · '));
-        if (autoPlan?.launch) net.sendResults(autoPlan.launch, r.players || []);
+        if (autoPlan?.solo) tours?.results(r);
+        else if (autoPlan?.launch) net.sendResults(autoPlan.launch, r.players || [], r.me);
       } catch (e) { log('online: results unreadable', e.message); }
     },
     onGameExit: (code) => {
@@ -1554,12 +1601,12 @@ async function start() {
   });
   log('runtime ready, game thread running');
   mark('wasm');
-  if (net.id) { mod.ccall('rt_net_set_node', null, ['string'], [net.id]); net.attach(mod); net.setState('game'); showNetBadge(); chatOverlayOn(); }
   gameMod = mod;
+  if (net.id) { netGame(); net.setState('game'); showNetBadge(); chatOverlayOn(); }
   if (autoPlan) autoBegin(mod);
   startPerfLog(mod);
   // replays of races with laps on the lap records go there too (replay-watch.js)
-  gameDir().then((dir) => watchReplay({ dir, race: () => races.current, key: () => me.k, skip: () => modsOn, log })).catch(() => {});
+  gameDir().then((dir) => watchReplay({ dir, race: () => races.current, key: () => me.k, skip: () => modsOn, taken: () => tours?.replayIn(), log })).catch(() => {});
   // keep the log over the game until frames arrive (always with ?log)
   const keepLog = logWanted();
   $('log').classList.add('overlay'); document.body.appendChild($('log'));
@@ -1770,17 +1817,6 @@ function showNetBadge() {
 // ------------------------------------------------------------------ lobby
 // Room browser and room page. Rooms live on the relay (relay.mjs); we join
 // before Start so everyone sees each other (and WebRTC links come up) early.
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-// a player's country (two letters, from the server: Cloudflare's guess by address) as its flag,
-// the country's name on hover; null when unknown
-const regionName = (() => { try { const d = new Intl.DisplayNames(['en'], { type: 'region' }); return (c) => { try { return d.of(c) || c; } catch { return c; } }; } catch { return (c) => c; } })();
-function flag(cc) {
-  if (!/^[A-Z]{2}$/.test(cc || '')) return null;
-  const name = regionName(cc);
-  return el('span', { className: 'flag', role: 'img', ariaLabel: name, title: name, textContent: String.fromCodePoint(...[...cc].map((ch) => 0x1f1a5 + ch.charCodeAt(0))) });
-}
-// a name with its flag in front
-const flagged = (name, cc, props = {}) => el('span', props, ...[flag(cc), name].filter(Boolean));
 const pingClass = (ms) => (ms < 60 ? 'ping-good' : ms < 130 ? 'ping-ok' : 'ping-bad');
 const savedPass = (code) => { try { return sessionStorage.getItem('nfs3.pass.' + code) || ''; } catch { return ''; } };
 const savePass = (code, pw) => { try { pw ? sessionStorage.setItem('nfs3.pass.' + code, pw) : sessionStorage.removeItem('nfs3.pass.' + code); } catch {} };
@@ -1981,6 +2017,7 @@ function setupOnline() {
     gameReady: () => gameHere, optionTags,
     // a game that is running has the Mods it started with (switching them counts from the next Start)
     modsOn: async () => (gameStarted ? modsOn : (await moddedPaths(await gameDir())).size > 0),
+    myId: () => net.pid, cupForm: (box, o) => tours?.form(box, o),
     // the game options a game takes when it starts: the running game's, else the page's
     aids: () => gameAids || { instant: !!settings.instant, gears: !!settings.gears, tuning: !!settings.tuning },
     gameRunning: () => gameStarted && !parked,
@@ -2009,25 +2046,7 @@ function setupOnline() {
     }
     log(`online: the room starts the race, host ${l.host === net.id ? 'me' : net.peers.get(l.host)?.name}`);
     // the game's autopilot walks its menus with this (runtime/autopilot.c)
-    // the game's list positions (runtime/autopilot.c): class A, B, C, unlimited; none, one, full
-    // grid; normal, aggressive; AI cars none, class A, B, C; traffic on, off; gearbox manual, automatic
-    // AI cars none when there are no AI opponents: the game's race menu (0x44be60) keeps the two in
-    // step, and AI cars changing on their own to a class while opponents are none brings a full grid
-    const pos = (v, list) => Math.max(0, list.indexOf(v)), opp = pos(r.opp, ['none', 'one', 'full']);
-    const my = net.lobby?.members?.[net.id] || {};
-    const race = [`type=${r.type === 'pursuit' ? 3 : 0}`, `track=${r.track | 0}`, `laps=${r.laps | 0}`, `back=${r.dir === 'back' ? 1 : 0}`, `mirror=${r.mirror ? 1 : 0}`, `night=${r.night ? 1 : 0}`, `weather=${r.weather ? 1 : 0}`,
-      `cls=${pos(r.cls, ['A', 'B', 'C', 'any'])}`, `opp=${opp}`, `skill=${pos(r.oppSkill, ['normal', 'aggressive'])}`,
-      `aicar=${opp ? pos(r.oppCar, ['none', 'A', 'B', 'C']) || 1 : 0}`, `traffic=${r.traffic === 'on' ? 0 : 1}`,
-      `abrake=${r.aBrake ? 1 : 0}`, `acoll=${r.aCollision ? 1 : 0}`, `atrac=${r.aTraction ? 1 : 0}`, `aline=${r.aLine ? 1 : 0}`, `anav=${r.aNav ? 1 : 0}`];
-    // a cheat car (the room's Cheat codes): the game's lobby gets this player's normal car, and the
-    // cheat car's number goes with it (runtime/cheats.c)
-    const go = Number.isInteger(r.cheatCars) ? r.cheatCars : r.cheatCars === 'pick' && /^go\d\d$/.test(my.car) ? Number(my.car.slice(2)) : -1;
-    const car = go >= 0 || /^go\d\d$/.test(my.car) ? room.carFor().car : my.car;
-    const me = [...(car ? [`car=${car}`] : []), `trans=${my.trans === 'manual' ? 0 : 1}`, `color=${my.color | 0}`,
-      // everyone's: whether the race waits for the network, the police and traffic, and the room's rules
-      `free=${r.free === 0 ? 0 : 1}`, ...(Number.isInteger(r.cops) ? [`cops=${r.cops}`, `cars=${r.traffic === 'on' ? r.cars | 0 : 0}`] : []), `ghosts=${r.ghosts ? 1 : 0}`,
-      `at=${r.gears === 0 ? 0 : 1}`, `tune=${r.tuning === 0 ? 0 : 1}`, `inst=${r.instant === 0 ? 0 : 1}`,
-      ...(r.gofast ? ['fast=1'] : []), ...((r.cheatCars ?? 'off') !== 'off' ? ['gos=1'] : []), ...(go >= 0 ? [`go=${go}`] : [])];
+    const { race, me } = raceLine(r, net.lobby?.members?.[net.id] || {}, room.carFor().car);
     parkOnStart = false;                                            // a new race while the game loads: it's for this one
     message('');                                                    // an earlier notice is over with this race
     autoPlan = {
@@ -2035,20 +2054,14 @@ function setupOnline() {
       // game=: the host's game is named after this race, and the others join only that one
       race: [`game=${String(l.id).replace(/[^a-z0-9]/gi, '')}`, ...(l.host === net.id ? [...race, ...me] : me)].join(','),
     };
-    // (the Ready click earlier counts for the sound; fullscreen needs a click of its own: Alt+Enter)
-    if (!gameStarted && gameHere && !$('start').disabled && !$('start').hidden) $('start').click();
-    else if (gameStarted && gameMod) {
-      // the game from the race before, waiting behind the room: in front again, and the autopilot
-      // takes it out of its results screen into the new race
-      park(false);
-      $('loading-text').textContent = autoText(AUTO.MENUS); $('loading').hidden = false;
-      autoBegin(gameMod);
-    }
+    if (gameMod && netNode !== net.id) { netGame(); showNetBadge(); }      // started for a race alone, before this room
+    raceOn();
   });
   // a race this player isn't in, while its game waits from the race before: out of that race's
   // game, so it isn't in the list the others join from
   net.addEventListener('launch-other', () => { if (parked && gameMod?._rt_auto_leave) { gameMod.ccall('rt_auto_leave', null, [], []); log('auto: not in this race, leaving the last one\'s game'); } });
   net.addEventListener('lobby', autoCheckGo);
+  net.addEventListener('cup', () => { try { const c = net.lobby?.cup; if (c && c.state !== 'ended') sessionStorage.setItem('nfs3.roomCup', JSON.stringify({ room: net.room, id: c.id })); else sessionStorage.removeItem('nfs3.roomCup'); } catch {} });
   chatOverlayOn = room.overlayOn;
   // The room called this player's race off before it got going (lobby.mjs gameState: its host
   // left, too few players, or no race in 2 minutes): the game goes back behind the room (still
@@ -2058,7 +2071,7 @@ function setupOnline() {
   // alone.
   const preRace = () => autoState !== AUTO.RACING && autoState !== AUTO.RESULTS && autoState !== AUTO.LOBBY && autoState !== AUTO.FAILED;
   net.addEventListener('lobby', () => {
-    if (!autoPlan || net.lobby?.launch?.id === autoPlan.launch) return;
+    if (!autoPlan || autoPlan.solo || net.lobby?.launch?.id === autoPlan.launch) return;
     if (autoState === AUTO.RACING && net.id) { dropGame('The race was called off: back in the room.', true); return; }
     if (!preRace()) return;
     log('online: the race is off, back to the room');
@@ -2071,7 +2084,7 @@ function setupOnline() {
   // (dropGame). One in the race goes once it's over, as does one just over (its results, before it
   // goes behind the room: park drops it then); one the player started from the game's own menus stays.
   const outOfRoom = (why, keepHash) => {
-    if (gameDead) return;
+    if (gameDead || autoPlan?.solo) return;
     if (parked || (autoPlan && preRace())) dropGame(why, keepHash);
     else if (parkTimer || (autoPlan && autoState === AUTO.RACING)) { dropLater = [why, keepHash]; log('online: out of the room; the game goes after this race'); }
   };
@@ -2096,7 +2109,11 @@ function setupOnline() {
     } catch (e) {
       if (e.code === 'password') { askPassword(code, label, e.message); return; }
       message(e.message);
-      if (e.code === 'gone') history.replaceState(null, '', location.pathname + location.search);
+      if (e.code === 'gone') {
+        history.replaceState(null, '', location.pathname + location.search);
+        // the room drove a tournament: that one is still there, paused (the room's last player left, or the server restarted)
+        try { const c = JSON.parse(sessionStorage.getItem('nfs3.roomCup') || 'null'); if (c?.room === code) { sessionStorage.removeItem('nfs3.roomCup'); location.hash = 'cup=' + c.id; } } catch {}
+      }
     }
     redraw();
   }
@@ -2160,7 +2177,7 @@ function setupOnline() {
   });
   $('leave-room').onclick = () => {
     net.leave(); history.replaceState(null, '', location.pathname + location.search + '#online');
-    if (parked) { log('online: left the room, the waiting game goes too'); backToPage(); return; }   // it's an online race's game: no use alone
+    if (parked && !autoPlan?.solo) { log('online: left the room, the waiting game goes too'); backToPage(); return; }   // it's an online race's game: no use alone
     redraw();
   };
   $('copy-link').onclick = () => navigator.clipboard?.writeText(roomLink(net.room)).then(() => {
@@ -2191,6 +2208,20 @@ function setupOnline() {
   }
   window.addEventListener('hashchange', raceFromHash);
   window.addEventListener('hashchange', () => { const c = roomFromHash(); if (c && c !== net.room && !net.id) joinRoom(c, savedPass(c), c); });
+  // tournaments: the lists, their screen, races driven alone
+  tours = setupTournaments({
+    net, $, log, track, message, needName, modsHere: async () => (gameStarted ? modsOn : modsSettled().then(modsHere)), key: () => me.k, name: myName, ready: () => me.ready,
+    gameReady: () => gameHere, busy: () => gameStarted && !parked, picker: room.picker, playerIs: (r) => { if (r?.p) playerIs(r); },
+    join: (code, locked) => { showScreen('online'); joinRoom(code, locked ? null : savedPass(code), code); },
+    roomMade: (w, pw) => { savePass(w.room, pw); history.replaceState(null, '', '#room=' + w.room); showScreen('online'); redraw(); },
+    show: showScreen, isOpen: () => screenNow === 'cup' && (!gameStarted || parked), listOpen: () => screenNow === 'online' && !net.id && (!gameStarted || parked),
+    replay: replayToGame,
+    driveAlone: (r, car) => {
+      const { race, me: mine } = raceLine(r, car, room.carFor().car);
+      parkOnStart = false; autoPlan = { role: 4, seats: 1, solo: true, run: ++autoRuns, race: [...race, ...mine].join(',') };
+      raceOn();
+    },
+  });
   redraw();
   connect();
 }
@@ -2204,20 +2235,6 @@ function setupOnline() {
 // on adds 128. They go to /__lap (laps.mjs), with 64 when mods are on; the start page shows the
 // boards from /__laps: Stock, Open (/__laps?hide=bits without some kinds of laps) and, apart,
 // cheats & mods.
-const TRACKS = ['Hometown', 'Redrock Ridge', 'Atlantica', 'Rocky Pass', 'Country Woods', 'Lost Canyons', 'Aquatica', 'The Summit', 'Empire City'];
-const CARS = {
-  '456g': 'Ferrari 456M GT', amd7: 'Aston Martin DB7', corv: 'Chevrolet Corvette', cout: 'Lamborghini Countach', diab: 'Lamborghini Diablo SV',
-  elni: 'El Niño', f355: 'Ferrari 355 F1 Spider', ffal: 'Ford Falcon GT', fm50: 'Ferrari 550 Maranello', hgts: 'HSV VT GTS', jxjr: 'Jaguar XJR-15',
-  jxk8: 'Jaguar XK8', jxkr: 'Jaguar XKR', knoc: 'Knockout', lcop: 'Pursuit Diablo SV', lstm: 'Lister Storm', merc: 'Mercedes CLK-GTR',
-  peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
-  // the cheat cars, by their codes (lobby.mjs CHEAT_CARS)
-  go00: 'Mercedes-Benz SL 500 (R129)', go01: 'Mazda MX-5 (NA)', go02: 'Toyota Land Cruiser', go03: 'Mercedes-Benz Unimog',
-  go04: 'BMW 5 Series (E34)', go05: "Plymouth HEMI 'Cuda", go06: 'Pickup Truck (1998)', go07: 'Jeep Grand Cherokee',
-  go08: 'Van (1998)', go09: 'Ford Mustang Convertible', go10: 'Chevrolet C20 (Gen. 1)', go11: 'Land Rover Discovery',
-  go12: 'GMC B-Series School Bus', go13: 'Chevrolet Caprice (Taxi)', go14: 'Chevrolet G30', go15: 'Volvo 850',
-  go16: 'Audi 100 quattro', go17: 'Ford Crown Victoria (Police)', go18: 'Eagle Talon (Police)', go19: 'Ford EL Falcon (Police)',
-  go20: 'Land Rover Discovery (Police)',
-};
 const LAP_TAGS = [[128, 'CHT', 'driven with a cheat code on (GOFAST and the like)', 'cht'], [64, 'MOD', 'driven with mods on'], [512, 'MT', 'manual gearbox'], [1024, 'AT', 'automatic gearbox'], [32, 'AT+', 'smarter automatic gearbox'], [16, 'IS', 'instant steering'], [256, 'TUN', "tuned car (the game's Car Tuning, or speedrun tuning)"], [2048, 'AID', 'driving assists on'], [2, 'MIR', 'mirrored'], [4, 'NGT', 'night'], [8, 'WTH', 'weather']];
 const lapTag = ([, t, title, c]) => el('span', { className: c ? 'ltag ' + c : 'ltag', textContent: t, title });
 // a tuned lap's sliders (laps.mjs tu: -100..100 %), for its tag's tooltip
@@ -2230,9 +2247,6 @@ const tagTitle = (b, title, tu, as) => b === 256 && Array.isArray(tu) ? tuningTe
 const lapTags = (f, tu, as) => LAP_TAGS.filter(([b]) => f & b).map(([b, t, title, c]) => lapTag([b, t, tagTitle(b, title, tu, as), c]));
 // a room member's game options as the boards tag them
 const optionTags = (a, manual) => lapTags((manual ? 512 : a.gears ? 32 : 1024) | (a.instant ? 16 : 0) | (a.tuning ? 256 : 0));
-const trackName = (t) => TRACKS[t] || `Track ${t + 1}`;
-const carName = (c) => CARS[c] || String(c).toUpperCase();
-const lapTime = (t) => `${Math.floor(t / 3840)}:${String(Math.floor(t / 64) % 60).padStart(2, '0')}.${String(Math.floor((t % 64) * 100 / 64)).padStart(2, '0')}`;
 let modsOn = false;
 let gameHere = false;          // the game files are in this browser (refresh() in init)
 const races = raceTracker();      // each lap's race, for its replay (replay-watch.js)
@@ -2243,6 +2257,9 @@ function reportLap(track, flags, code, lap, laps, ticks, tu, as) {
   const n = cleanName($('pname')?.value).trim();
   if (!n) return;
   const race = races.forLap(track, flags, lap, laps);
+  // a tournament's race: alone (tournaments.js), or in the room, where the others see the laps come in
+  if (autoPlan?.solo) tours?.lap({ lap, ticks, f, car, as: f & 2048 ? as : 0, race: race.id });
+  else if (autoPlan?.launch && net.lobby?.cup) net.sendLap(autoPlan.launch, lap, ticks, car);
   // with the player key: the lap is the player's, under its name on the server (players.mjs)
   fetch('__lap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
     body: JSON.stringify({ n, k: me.k || undefined, s: logSession, race: race.id, track, f, car, lap, laps, ticks, ...(f & 256 && Array.isArray(tu) ? { tu } : {}), ...(f & 2048 && as > 0 ? { as } : {}), b: buildInfo?.built || '' }) })
@@ -2255,6 +2272,22 @@ function reportLap(track, flags, code, lap, laps, ticks, tu, as) {
       if (d?.best || d?.stock) log(`lap records: a new best lap for ${d?.n || n}${d.apart ? ' on the cheats & mods boards' : d.best && d.stock ? ' (Open and Stock)' : d.stock ? ' on the Stock board' : ''}`);
     }).catch(() => {});
 }
+// a race's replay into the game (fedata/save, where its Load > Replays list looks); its name there
+async function saveReplay(rp, who, track, back = false) {
+  const name = `${who.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 10).trim() || 'Player'} ${(TRACKS[track] || 'Track').slice(0, 3).toUpperCase()}${back ? ' R' : ''}`;
+  const res = await fetch(`__replay/${rp}.rp3?v=2`);
+  if (!res.ok) throw new Error(res.status);
+  const save = await (await (await gameDir()).getDirectoryHandle('fedata')).getDirectoryHandle('save', { create: true });
+  await writeFile(save, name + '.rp3', await res.arrayBuffer());
+  log(`replay: race ${rp} saved to the game as fedata/save/${name}.rp3`);
+  return name;
+}
+// the same from a tournament (tournaments.js); without the game here: a download
+async function replayToGame(rp, who, track) {
+  if (!gameHere) { location.href = `__replay/${rp}.rp3?v=2`; return; }
+  try { const name = await saveReplay(rp, who, track); alertLine(`${who}'s race is in your game as "${name}": Play, then Load › Replays.`); } catch (err) { alertLine(`The replay couldn't be loaded (${err.message}). Try again in a moment.`); }
+}
+const alertLine = (t) => { $('cup-msg').textContent = t; $('cup-msg').hidden = false; };
 // Lap Records' two tabs: the boards and the most active players
 function setupRecordTabs() {
   const tabs = $('rec-tabs'); if (!tabs) return;
@@ -2373,15 +2406,10 @@ function setupLaps() {
     if (!gameHere) return;                                          // no game in this browser: the link downloads it
     e.preventDefault();
     const note = $('laps-note');
-    const name = `${r.n.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 10).trim() || 'Player'} ${(TRACKS[Number(sel.value)] || 'Track').slice(0, 3).toUpperCase()}${dir === 'b' ? ' R' : ''}`;
     try {
-      const res = await fetch(`__replay/${r.rp}.rp3?v=2`);
-      if (!res.ok) throw new Error(res.status);
-      const save = await (await (await gameDir()).getDirectoryHandle('fedata')).getDirectoryHandle('save', { create: true });
-      await writeFile(save, name + '.rp3', await res.arrayBuffer());
+      const name = await saveReplay(r.rp, r.n, Number(sel.value), dir === 'b');
       note.replaceChildren(`${r.n}'s race is in your game as "${name}": Play, then Load › Replays. Their best lap was lap ${r.lap}${r.laps ? ` of ${r.laps}` : ''}. `,
         el('a', { href: `__replay/${r.rp}.rp3?v=2`, download: name + '.rp3', textContent: 'Download the file' }), ' for the PC game (its fedata\\save folder).');
-      log(`replay: race ${r.rp} saved to the game as fedata/save/${name}.rp3`);
     } catch (err) { note.textContent = `The replay couldn't be loaded (${err.message}). Try again in a moment.`; }
     note.hidden = false;
   }
@@ -2762,7 +2790,7 @@ function setupPlayer() {
 
 // The page's screens (index.html, .screen): one at a time, picked by the address (#play,
 // #online, #records, #stats, #options, #about; #room=code is the online screen), like the game's menus.
-const SCREENS = ['play', 'online', 'records', 'stats', 'options', 'about'];
+const SCREENS = ['play', 'cup', 'online', 'records', 'stats', 'options', 'about'];
 let screenNow = '', stats = null;
 // Stats (stats.js) comes when it is first opened, and gets fresh numbers each time
 function openStats() {
@@ -2773,7 +2801,7 @@ function showScreen(name, user = false) {
   if (!SCREENS.includes(name)) name = 'play';
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.dataset.screen !== name;
   for (const a of document.querySelectorAll('[data-go]')) {
-    const on = a.dataset.go === name;
+    const on = a.dataset.go === (name === 'cup' ? 'online' : name);      // (a tournament's screen belongs to Play Online)
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
@@ -2787,6 +2815,7 @@ function setupScreens() {
   const fromHash = (user) => {
     const h = location.hash.slice(1);
     if (/^room=/.test(h) || h === 'race') showScreen('online');
+    else if (/^cup=/.test(h)) showScreen('cup');                 // (tournaments.js)
     else if (SCREENS.includes(h)) showScreen(h, user);
     else if (!h) showScreen('play', user);                     // #changelog, #player: dialogs over the screen
   };
@@ -2913,6 +2942,13 @@ async function init() {
   }
   if (new URLSearchParams(location.search).has('autostart') && (await hasGame())) { start().catch((e) => { console.error('Failed to start:', e.stack || e); status('Failed to start: ' + e.message, true); $('setup-wrap').hidden = false; }); }
   $('start').addEventListener('click', () => {
+    // the game is there already, on the results of a race alone (tournaments.js): on to its main menu
+    if (parked && gameMod?._rt_auto_leave) {
+      $('start').disabled = true; autoPlan = null; autoState = AUTO.OFF; park(false);
+      gameMod.ccall('rt_auto_leave', null, [], []); log('auto: Play: from the race alone to the game\'s menus');
+      if (settings.fullscreen && fsSupported() && !fsElement()) toggleFullscreen();
+      return;
+    }
     if (!earlyAudio) earlyAudio = makeAudioContext();
     if (settings.fullscreen && fsSupported() && !fsElement()) toggleFullscreen();   // only allowed inside the click
     start().catch((e) => { console.error(e); status('Failed to start: ' + e.message, true); $('start').disabled = false; }); });

@@ -20,7 +20,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, createReadStream, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clientIp, countTurnedAway, notOurPage, handleUpgrade, misses, listenRaw, liveGames, liveSummary, onRoomCreated, servedBuild, roomStats, setPlayers, setPlayLog, listedRooms } from './relay.mjs';
+import { clientCountry, clientIp, countTurnedAway, notOurPage, handleUpgrade, misses, listenRaw, liveGames, liveSummary, onRoomCreated, servedBuild, roomStats, setCups, setPlayers, setPlayLog, listedRooms } from './relay.mjs';
 import { createPush, dailyRace } from './push.mjs';
 import { createAlerts } from './discord.mjs';
 import { createAnalytics } from './analytics.mjs';
@@ -31,6 +31,7 @@ import { createPlayers, foldName } from './players.mjs';
 import { playersSection } from './player-stats.mjs';
 import { createUsage } from './usage.mjs';
 import { createReplays } from './replays.mjs';
+import { createCups } from './cups.mjs';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)));
 let data = resolve(root, '..', 'build');          // --data DIR (below) moves it
@@ -195,18 +196,18 @@ setInterval(() => {
 // ?v=<build>: index.html and our .js files are rewritten on the way out, and a new build means
 // new addresses. Inside dist/nfs3.js the same goes for "nfs3.js" (its game threads load it
 // again) and "nfs3.wasm". sw.js keeps a fixed address (a service worker is identified by it).
-const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'stats.js', 'dist/nfs3.js'];
+const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'stats.js', 'names.js', 'cup.js', 'cup.css', 'tournaments.js', 'dist/nfs3.js'];
 let verCache = { t: 0, v: '' };
 function version() {
   if (Date.now() - verCache.t < 2000) return verCache.v;
   const h = createHash('sha256');
-  for (const f of [...SCRIPTS, 'index.html', 'dist/nfs3.wasm', 'dist/build-info.json']) { try { const st = statSync(join(root, f)); h.update(`${f}:${st.size}:${st.mtimeMs}`); } catch {} }
+  for (const f of [...SCRIPTS, 'index.html', 'cup.html', 'dist/nfs3.wasm', 'dist/build-info.json']) { try { const st = statSync(join(root, f)); h.update(`${f}:${st.size}:${st.mtimeMs}`); } catch {} }
   verCache = { t: Date.now(), v: h.digest('hex').slice(0, 10) };
   return verCache.v;
 }
 function versioned(text) {
   const v = version();
-  return text.replace(/(["'])(\.\/)?(main\.js|mods\.js|net\.js|room\.js|net-worker\.js|audio-worklet\.js|opfs\.js|opfs-writer\.js|replay-watch\.js|stats\.js|dist\/nfs3\.js|nfs3\.js|nfs3\.wasm)\1/g, (m, q, dot, f) => `${q}${dot || ''}${f}?v=${v}${q}`);
+  return text.replace(/(["'])(\.\/|\/)?(main\.js|names\.js|cup\.js|cup\.css|tournaments\.js|mods\.js|net\.js|room\.js|net-worker\.js|audio-worklet\.js|opfs\.js|opfs-writer\.js|replay-watch\.js|stats\.js|dist\/nfs3\.js|nfs3\.js|nfs3\.wasm)\1/g, (m, q, dot, f) => `${q}${dot || ''}${f}?v=${v}${q}`);
 }
 
 // players (players.mjs): a name, its laps and its logs, tied to the page's player key
@@ -225,6 +226,9 @@ const laps = createLaps(join(data, 'laps'), players);
 const usage = createUsage(playDir, { lapsSince: laps.lapsSince, liveGames, resolve: players.resolve });
 // replays of the races the best laps were driven in (replays.mjs): POST /__replay, GET /__replay/<race>.rp3
 const replays = createReplays(join(data, 'replays'), { players, laps });
+// tournaments (cups.mjs): /cup/<id>, GET and POST /__cup and /__cups, and the rooms that drive one
+const cups = createCups(join(data, 'cups'), { players, hasReplay: replays.has });
+setCups(cups); replays.setCups(cups);
 const playersStats = playersSection({ players, laps, playDir, logDir, sessionsDir: join(data, 'players') });
 
 // push notifications (push.mjs) and the daily race
@@ -323,6 +327,20 @@ function notFound(res, url) {
   countTurnedAway(misses, url.pathname.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 100));
   res.writeHead(404).end('not found');
 }
+// a tournament's page (/cup/<id>, cup.html): small, without the game; its title and text say how it
+// stands, for link previews. One that isn't in the room list stays out of search engines
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function cupPage(req, res, url) {
+  const id = url.pathname.split('/')[2].toLowerCase(), c = cups.get(id);
+  const p = c ? cups.previewText(c) : { title: 'Tournament not found', text: 'This tournament is not here any more.', index: false };
+  let text;
+  try { text = versioned(readFileSync(join(root, 'cup.html'), 'utf8')); } catch { notFound(res, url); return; }
+  text = text.replaceAll('%TITLE%', () => escHtml(p.title)).replaceAll('%TEXT%', () => escHtml(p.text)).replaceAll('%ID%', c ? id : '').replace('%ROBOTS%', p.index && !staging ? 'index' : 'noindex');
+  if (staging) text = text.replace('</body>', STAGING_RIBBON + '</body>');
+  const body = Buffer.from(text);
+  res.writeHead(c ? 200 : 404, { 'Content-Type': types['.html'], 'Content-Length': body.length, 'Cache-Control': staging ? 'private, no-cache' : 'no-cache', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
 const server = createServer((req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   let url;
@@ -342,6 +360,8 @@ const server = createServer((req, res) => {
   if (url.pathname === '/__laps') { laps.handleGet(req, res); return; }
   if (req.method === 'POST' && url.pathname === '/__replay') { replays.handlePost(req, res, url); return; }
   if (url.pathname.startsWith('/__replay/')) { replays.handleGet(req, res, url); return; }
+  if (url.pathname === '/__cup' || url.pathname === '/__cups') { cups.handle(req, res, url, clientCountry(req)); return; }
+  if (/^\/cup\/[a-z0-9]*\/?$/i.test(url.pathname)) { cupPage(req, res, url); return; }
   if (url.pathname.startsWith('/__push/')) {
     if (req.method === 'POST' && notOurPage(req)) { res.writeHead(403).end(); req.resume(); return; }
     push.handle(req, res, url.pathname.slice(1)); return;

@@ -286,6 +286,37 @@ for 6 s.
   - The boards link it (▶ replay), and the start page puts it into the game as a saved replay
     in `fedata/save` (Load › Replays).
 
+## Tournaments
+
+Several races with points, under a link of their own (`/cup/<id>`) that shows how it stands while it
+runs and keeps the result. `web/cups.mjs` keeps them on the server, one JSON file each in `<data>/cups/`,
+written whole after every change. A player in one is their public id, not their name.
+
+- **Online:** everyone in one race, in a room. The room is only where it is being driven right now: it
+  can pause and go on in another room days later.
+  - `attach()` gives the room a drive object (`room.cup`). The race settings then come from the
+    tournament, the room's countdown runs to the end of the break (5 s once everyone is ready), and
+    `lobby.mjs` tells it about launches, results and leavers. Rooms without one go the old way.
+  - Results go by cars, not names: each game says which car is its player's (`me`, `slot`). A
+    player's own game gives their time; two others that agree on another one (over 0.5 s off) win over it. Who
+    left after their last lap has finished: each lap is sent as it is driven.
+  - A race nobody finished (mostly the host's game was gone) is driven again by itself once, then the
+    owner chooses: again, or skip. A player whose game broke off two races that day isn't picked as host.
+  - A server restart pauses it. 30 days without a race end it, with the standings as they are.
+- **Async:** each player drives alone, with so many tries a race, until the end date.
+  - The game sets the race up by itself: `runtime/autopilot.c` role 4 (natively `RT_AUTO=alone`). The room's
+    rules hold there too, there is no Restart in the pause menu, and the player's own menu settings come
+    back once the results are left. The results carry `pace`, the race clock against real time in per cent.
+  - *Drive* gets a ticket for one try (`POST /__cup {do: 'drive'}`). It counts from the start line (`go`), then
+    come a beat every 30 s, each lap, and the end. The server checks the laps against the race's settings
+    and the clock. The page keeps a result until the server has it.
+  - A crash gives the try back once per race; its owner can give back any try, or strike a time out.
+- **On the page:** `web/cup.js` draws one, the same in the room (`room.js`), on the main page's own screen
+  (`#cup=<id>`, `web/tournaments.js`) and on the small page behind the link (`web/cup.html`), which loads nothing
+  of the game. `web/names.js` has the tracks and cars by name for all of them.
+- `node tools/cuptest.mjs [points|online|break|async]`: points, rooms with made-up players, what goes wrong, and
+  Async on a clock of its own.
+
 ## Debugging
 
 - **A page and a script of different versions** (a tab the browser brought back, or a visit during an

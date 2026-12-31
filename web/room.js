@@ -6,25 +6,14 @@
 // in the browser's storage), so they follow the Mods switch and nothing from the game is in this
 // file.
 
-const CAR_NAMES = {
-  '456g': 'Ferrari 456M GT', amd7: 'Aston Martin DB7', corv: 'Chevrolet Corvette', cout: 'Lamborghini Countach', diab: 'Lamborghini Diablo SV',
-  elni: 'El Niño', f355: 'Ferrari 355 F1 Spider', ffal: 'Ford Falcon GT', fm50: 'Ferrari 550 Maranello', hgts: 'HSV VT GTS', jxjr: 'Jaguar XJR-15',
-  jxk8: 'Jaguar XK8', jxkr: 'Jaguar XKR', lcop: 'Pursuit Diablo SV', lstm: 'Lister Storm', merc: 'Mercedes CLK-GTR',
-  peln: 'Pursuit El Niño', scig: 'Italdesign Scighera', sl60: 'Mercedes SL600', sr42: 'Spectre R42', vcop: 'Pursuit Corvette', walm: "'98 Indy 500 Pace Car",
-  // the cheat cars, by their codes (lobby.mjs CHEAT_CARS)
-  go00: 'Mercedes-Benz SL 500 (R129)', go01: 'Mazda MX-5 (NA)', go02: 'Toyota Land Cruiser', go03: 'Mercedes-Benz Unimog',
-  go04: 'BMW 5 Series (E34)', go05: "Plymouth HEMI 'Cuda", go06: 'Pickup Truck (1998)', go07: 'Jeep Grand Cherokee',
-  go08: 'Van (1998)', go09: 'Ford Mustang Convertible', go10: 'Chevrolet C20 (Gen. 1)', go11: 'Land Rover Discovery',
-  go12: 'GMC B-Series School Bus', go13: 'Chevrolet Caprice (Taxi)', go14: 'Chevrolet G30', go15: 'Volvo 850',
-  go16: 'Audi 100 quattro', go17: 'Ford Crown Victoria (Police)', go18: 'Eagle Talon (Police)', go19: 'Ford EL Falcon (Police)',
-  go20: 'Land Rover Discovery (Police)',
-};
+import { CARS as CAR_NAMES, carName } from './names.js';
+import { drawCup, raceForm } from './cup.js';
+
 const CLASS = ['A', 'B', 'C'];
 const NOT_IN_PURSUIT = ['opp', 'oppSkill', 'oppCar'];    // Hot Pursuit: the players and AI cops, no AI racers
 const GO_CAR = /^go(?:[01]\d|20)$/;                       // a cheat car: "go12" (runtime/cheats.c)
 const GO_CARS = Object.keys(CAR_NAMES).filter((c) => GO_CAR.test(c)).sort();
 const goName = (c) => `${CAR_NAMES[c]} · ${c.toUpperCase()}`;
-export const carName = (c) => CAR_NAMES[c] || String(c || '').toUpperCase();
 
 // ---------------------------------------------------------------- the game's cars
 // car.viv (a BIGF archive): carp.txt has "Car Classification" (0 = A, 1 = B, 2 = C, 3 = not a
@@ -75,7 +64,7 @@ export async function gameCars(gameDir) {
 // ---------------------------------------------------------------- the room
 // deps: net, $, el, flagged(name, cc), pingClass(ms), myName(), gameDir(), gameReady() (the files
 // are here), modsOn() (async), gameRunning(), drivingAlone(), backToRoom() (from there), aids() (the game options raced with), optionTags(aids, manual)
-// (the lap boards' tags for them), log(...)
+// (the lap boards' tags for them), log(...), myId() (the player's id), cupForm(box, o) (tournaments.js form)
 export function setupRoom(d) {
   const { net, $, el } = d;
   let cars = null;                    // gameCars()
@@ -97,17 +86,19 @@ export function setupRoom(d) {
   const listNames = (list) => list.map(nameOf).join(', ').replace(/, ([^,]*)$/, ' and $1');
 
   // ---- my car: the cars the class allows
-  function allowed() {
-    const cls = L()?.race?.cls || 'any';
-    const all = cars ? Object.keys(cars) : Object.keys(CAR_NAMES).filter((c) => !/cop$|^peln$/.test(c) && !GO_CAR.test(c));
+  function allowed(r = L()?.race) {
+    const cls = r?.cls || 'any';
+    const all = cars ? Object.keys(cars) : Object.keys(CAR_NAMES).filter((c) => !/cop$|^peln$|^knoc$/.test(c) && !GO_CAR.test(c));
     const key = (c) => carName(c).replace(/^\W+/, '');
     return all.filter((c) => cls === 'any' || !cars || cars[c].cls === cls).sort((a, b) => key(a).localeCompare(key(b)));
   }
   // Cheat cars, as the room has them (lobby.mjs cheatCars): the one everyone drives, or this player's
   // own (mine.cheat, kept for the next room that allows them). mine.car stays a normal car: the
   // game's own lobby knows only those (main.js, runtime/cheats.c)
-  const everyone = () => { const v = L()?.race?.cheatCars; return Number.isInteger(v) ? 'go' + String(v).padStart(2, '0') : ''; };
-  const myCheat = () => (L()?.race?.cheatCars === 'pick' && GO_CAR.test(mine.cheat || '') ? mine.cheat : '');
+  // (and a tournament's one car for everyone, a normal one: race.car, cups.mjs)
+  const everyone = (r = L()?.race) => { const v = r?.cheatCars; return Number.isInteger(v) ? 'go' + String(v).padStart(2, '0') : r?.car || ''; };
+  const nameAll = (c) => (GO_CAR.test(c) ? goName(c) : carName(c));
+  const myCheat = (r = L()?.race) => (r?.cheatCars === 'pick' && GO_CAR.test(mine.cheat || '') ? mine.cheat : '');
   const sentCar = () => myCheat() || mine.car;
   // the car a member will drive (a cheat car the room doesn't allow any more: their page sends the normal one)
   const carOf = (m) => (m.car && everyone()) || m.car;
@@ -122,7 +113,7 @@ export function setupRoom(d) {
       mine.color = mine.car === mine.pick ? mine.pickColor || 0 : 0; changed = true;
       if (was && mine.car && was !== mine.car) d.log?.(`room: ${carName(was)} is not in ${optLabel('cls', L()?.race?.cls)}, racing the ${carName(mine.car)}`);
     } else if (mine.pick && mine.car !== mine.pick && ok.includes(mine.pick)) { mine.car = mine.pick; mine.color = mine.pickColor || 0; changed = true; }
-    const n = cars?.[mine.car]?.colors.length || 0;
+    const n = cars?.[everyone() || mine.car]?.colors.length || 0;
     if (n && mine.color >= n) { mine.color = 0; changed = true; }
     if (changed) saveMine();
     if (send && (changed || memberOf(net.id).car !== sentCar())) net.setMe({ car: sentCar(), trans: mine.trans, color: mine.color });
@@ -141,14 +132,21 @@ export function setupRoom(d) {
   let cheatsOpen = false;             // and the Cheat codes box
   const swatch = (c) => el('i', { className: 'swatch', style: `background:${c}` });
   // the cheat codes on in the room, in a few words
-  const cheatNames = (r) => [r.gofast ? 'GOFAST' : '', r.cheatCars === 'pick' ? 'Cheat cars' : everyone() ? `${carName(everyone())} for everyone` : ''].filter(Boolean);
+  const cheatNames = (r) => [r.gofast ? 'GOFAST' : '', r.cheatCars === 'pick' ? 'Cheat cars' : '', everyone() ? `${carName(everyone())} for everyone` : ''].filter(Boolean);
   function drawRace() {
     const l = L(); if (!l) return;
-    const own = net.isOwner && (l.phase === 'waiting' || l.phase === 'countdown');
+    const cup = cupOn(), own = !cup && net.isOwner && (l.phase === 'waiting' || l.phase === 'countdown');
     const r = l.race;
     $('race-track').textContent = optLabel('track', r.track);
     $('race-sub').textContent = [r.type === 'pursuit' ? 'Hot Pursuit' : '', `${r.laps} laps`, r.dir === 'back' ? 'Backward' : '', r.mirror ? 'Mirrored' : '', r.night ? 'Night' : '', r.weather ? 'Weather' : '', r.cls !== 'any' ? optLabel('cls', r.cls) : '', ...cheatNames(r)].filter(Boolean).join(' · ');
     const box = $('race-opts');
+    $('make-cup').hidden = !own;
+    if (cup) {                             // the tournament's race: its settings are in the card above
+      const i = cup.races.findIndex((x) => x.st === 'todo');
+      box.textContent = '';
+      $('race-note').textContent = `${i >= 0 ? `Race ${i + 1} of ${cup.races.length} of ${cup.name}` : cup.name}: the tournament sets the race. ${everyone() ? `Everyone drives the same car: ${nameAll(everyone())}.` : 'You drive your own car.'}`;
+      return;
+    }
     // keep the open select (a redraw while choosing would close it)
     if (box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
     box.textContent = '';
@@ -179,7 +177,7 @@ export function setupRoom(d) {
     cheatBox.ontoggle = () => { cheatsOpen = cheatBox.open; };
     box.append(main, ruleBox, cheatBox, more);
     const owner = l.owner === net.id ? 'You set up the race.' : `${nameOf(l.owner)} sets up the race.`;
-    $('race-note').textContent = `${owner} The race starts by itself when the countdown ends, with these settings and ${everyone() ? `everyone in the same car: ${goName(everyone())}` : 'each player\'s own car'}.`;
+    $('race-note').textContent = `${owner} The race starts by itself when the countdown ends, with these settings and ${everyone() ? `everyone in the same car: ${nameAll(everyone())}` : 'each player\'s own car'}.`;
   }
   function drawCar() {
     const sel = $('my-car');
@@ -187,12 +185,12 @@ export function setupRoom(d) {
       sel.textContent = '';
       const all = everyone(), cheat = myCheat();
       sel.disabled = !!all; sel.title = all ? 'The room\'s owner picked this car for everyone' : '';
-      if (all) sel.append(el('option', { value: all, textContent: goName(all), selected: true }));
+      if (all) sel.append(el('option', { value: all, textContent: nameAll(all), selected: true }));
       else for (const c of allowed()) sel.append(el('option', { value: c, textContent: `${carName(c)}${cars ? ` (${cars[c].cls})` : ''}`, selected: c === mine.car && !cheat }));
       if (!all && L()?.race?.cheatCars === 'pick') sel.append(el('optgroup', { label: 'Cheat cars' }, ...GO_CARS.map((c) => el('option', { value: c, textContent: goName(c), selected: c === cheat }))));
     }
     $('my-trans').value = mine.trans;
-    const cols = everyone() || myCheat() ? [] : cars?.[mine.car]?.colors || [];     // (a cheat car has its own paint)
+    const cols = cars?.[myCheat() || everyone() || mine.car]?.colors || [];     // (a cheat car has its own paint)
     $('my-colors').replaceChildren(...cols.map((c, i) => {
       const b = el('button', { type: 'button', className: 'sw' + (i === mine.color ? ' on' : ''), title: `Colour ${i + 1}`, ariaLabel: `Colour ${i + 1}`, ariaPressed: String(i === mine.color) }, swatch(c));
       b.onclick = () => { mine.color = i; if (mine.car === mine.pick) mine.pickColor = i; saveMine(); net.setMe({ color: i }); drawCar(); };
@@ -329,12 +327,44 @@ export function setupRoom(d) {
       : me || !host ? `⚠ Slow connection to ${names(l)} (up to ${late(l.ms)})`
       : `⚠ Slow connection to ${nameOf(host)}, the host (up to ${late(l.slow.find((x) => x.id === host)?.ms ?? l.ms)})`;
   }
+  // ---- a tournament in the room (cups.mjs): its card, drawn by cup.js as on its own page
+  const cupOn = () => { const c = L()?.cup; return c && c.state !== 'ended' ? c : null; };
+  let editing = null;                       // the set-up form or one race's, open in the card
+  function drawCupCard() {
+    const c = L()?.cup, box = $('cup-room');
+    $('cup-card').hidden = !c;
+    if (!c) { editing = null; box.replaceChildren(); return; }
+    // (the room is drawn again every second: the card only when something in it changed, or clicks get lost)
+    const key = [L().cupAt, L().cupLive, d.myId(), net.isOwner]; if (!editing && box._drawn?.every((x, i) => x === key[i]) && box.childNodes.length) return;
+    box._drawn = key;
+    $('cup-room-name').textContent = c.name;
+    if (editing) { if (editing.ok(c)) return; editing = null; $('cup-edit').hidden = true; $('cup-edit').replaceChildren(); }
+    drawCup(box, c, { me: d.myId(), mine: { own: c.owner.p === d.myId() }, at: L().cupAt, live: L().cupLive, room: true, act: (what, more) => net.cupDo(what, more), editAll, edit: editRace });
+  }
+  const shut = () => { editing = null; $('cup-edit').hidden = true; $('cup-edit').replaceChildren(); drawCupCard(); };
+  function editAll() {
+    const c = L().cup; editing = { ok: (x) => x.id === c.id && x.room?.mode === 'setup' };
+    d.cupForm($('cup-edit'), { modes: ['online'], cup: c, mods: c.set.mods, shut, done: async (setup) => { net.cupDo('set', { cup: setup }); shut(); } });
+  }
+  function editRace(i) {
+    const c = L().cup, races = c.races, spec = L().spec.map((s) => ({ ...s, race: s.key === 'cops' || s.key === 'cars' || (!s.group && !s.assist) }));
+    editing = { ok: (x) => x.id === c.id && x.state !== 'ended' && (i < 0 || x.races[i]?.st === 'todo') };
+    $('cup-edit').replaceChildren(raceForm(spec, races[i < 0 ? races.length - 1 : i], (r) => { if (r) net.cupDo('race', { race: r, ...(i < 0 ? {} : { i }) }); shut(); }, { title: i < 0 ? `Race ${races.length + 1}` : `Race ${i + 1}` }));
+    $('cup-edit').hidden = false;
+  }
+  $('make-cup').onclick = () => { editing = { ok: () => true }; $('cup-card').hidden = false; $('cup-room-name').textContent = 'New tournament'; $('cup-room').replaceChildren();
+    d.cupForm($('cup-edit'), { modes: ['online'], room: true, mods: L()?.mods ?? !!mods, shut, done: async (setup) => { net.cupDo('make', { cup: setup }); shut(); } }); };
+  $('cup-start').onclick = () => net.cupDo('start');
+  net.addEventListener('cup', () => { if (net.id && L()) drawCupCard(); });
+  net.addEventListener('cupno', (e) => d.message?.(e.detail));
   function drawBar() {
     const l = L(); if (!l) return;
-    const n = ids().length, r = readyIds().length, me = memberOf(net.id);
+    const n = ids().length, r = readyIds().length, me = memberOf(net.id), cup = cupOn(), mode = cup?.room?.mode;
     const seat = l.launch?.seats?.includes(net.id);
     let text;
-    if (l.phase === 'countdown') text = l.held ? `Countdown stopped by ${nameOf(l.owner)} · ${r} of ${n} ready` : `Race in ${Math.ceil(net.countdownLeft / 1000)} s · ${r} of ${n} ready`;
+    if (cup && l.phase === 'countdown' && !l.held) { const s = Math.ceil(net.countdownLeft / 1000); text = `Next race in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} · ${r} of ${n} ready`; }
+    else if (cup && l.phase === 'waiting') text = cup.room?.stuck ? `Waiting for ${cup.owner.n}: drive the race again, or skip it?` : n < 2 ? 'Waiting for players' : mode === 'wait' && cup.state !== 'paused' ? `${r} of ${n} ready · it goes on when 2 are ready` : `${r} of ${n} ready · ${net.isOwner ? 'start when everyone is here' : `${nameOf(l.owner)} starts the tournament`}`;
+    else if (l.phase === 'countdown') text = l.held ? `Countdown stopped by ${nameOf(l.owner)} · ${r} of ${n} ready` : `Race in ${Math.ceil(net.countdownLeft / 1000)} s · ${r} of ${n} ready`;
     else if (l.phase === 'launch') text = `Starting: ${nameOf(l.launch.host)} hosts`;
     else if (l.phase === 'racing') text = `Racing (${l.launch.seats.length} players)${seat ? '' : ': you are in the next race'}`;
     else if (n > 1 && n - driving().length < 2) text = `Waiting for ${listNames(driving())}, driving alone`;
@@ -350,6 +380,10 @@ export function setupRoom(d) {
     btn.classList.toggle('on', !!me.ready);
     btn.title = modsWrong ? `This room races with Mods ${l.mods ? 'on' : 'off'}. Turn them ${l.mods ? 'on' : 'off'} in Options to race here.` : me.ready ? 'Click to be not ready' : '';
     $('owner-ctl').hidden = !net.isOwner || !(l.phase === 'waiting' || l.phase === 'countdown');
+    const start = !!cup && l.phase === 'waiting' && ['setup', 'wait'].includes(mode) && !cup.room?.stuck;      // a tournament begins (or goes on) with Start
+    $('go-now').hidden = $('hold-cd').hidden = !!cup && l.phase !== 'countdown';
+    if (start && cup.owner.p === d.myId()) $('owner-ctl').hidden = false;
+    $('cup-start').hidden = !start; $('cup-start').disabled = r < 2; $('cup-start').textContent = cup?.races.some((x) => x.st === 'done') ? 'Continue the tournament' : 'Start the tournament';
     $('go-now').disabled = r < 2;
     $('hold-cd').disabled = l.phase !== 'countdown';
     $('hold-cd').textContent = l.held ? 'Resume' : 'Wait';
@@ -405,8 +439,9 @@ export function setupRoom(d) {
   function draw() {
     const inRoom = !!net.id && !!L();
     $('room-grid').hidden = !inRoom; $('ready-bar').hidden = !inRoom;
+    $('cup-card').hidden = !inRoom || (!L().cup && !editing);
     if (!inRoom) return;
-    drawRace(); drawCar(); drawResults(); drawMembers(); drawBar(); drawLinks();
+    drawCupCard(); drawRace(); drawCar(); drawResults(); drawMembers(); drawBar(); drawLinks();
   }
 
   // ---- inputs
@@ -517,8 +552,28 @@ export function setupRoom(d) {
     setTimeout(() => row.remove(), 8000);
     if (box.querySelector('#chat-ov-form').hidden && !line.sys && line.id !== net.id) { unread++; badge(); }
   }
+  // The car for a race driven alone in a tournament (tournaments.js): the same choice as in rooms, among
+  // the cars that race allows. { node, get() -> what goes to the game }
+  function picker(r) {
+    const node = el('div'), all = everyone(r);
+    const draw1 = () => {
+      const ok = allowed(r), cheat = r.cheatCars === 'pick' && GO_CAR.test(mine.cheat || '') ? mine.cheat : '';
+      if (!all && !ok.includes(mine.car)) { mine.car = [mine.pick, 'diab', 'fm50', 'f355', 'corv', 'jxk8'].find((c) => c && ok.includes(c)) || ok[0] || ''; mine.color = mine.car === mine.pick ? mine.pickColor || 0 : 0; }
+      const sel = el('select', { disabled: !!all }), tr = el('select', {}, ...[['auto', 'Automatic'], ['manual', 'Manual']].map(([v, t]) => el('option', { value: v, textContent: t, selected: mine.trans === v })));
+      if (all) sel.append(el('option', { value: all, textContent: `${nameAll(all)} (everyone)` })); else for (const c of ok) sel.append(el('option', { value: c, textContent: `${carName(c)}${cars ? ` (${cars[c].cls})` : ''}`, selected: c === mine.car && !cheat }));
+      if (!all && r.cheatCars === 'pick') sel.append(el('optgroup', { label: 'Cheat cars' }, ...GO_CARS.map((c) => el('option', { value: c, textContent: goName(c), selected: c === cheat }))));
+      sel.onchange = () => { const v = sel.value; if (GO_CAR.test(v)) mine.cheat = v; else { mine.cheat = ''; mine.car = mine.pick = v; mine.color = mine.pickColor = 0; } saveMine(); draw1(); };
+      tr.onchange = () => { mine.trans = tr.value; saveMine(); };
+      const cols = cars?.[all || cheat || mine.car]?.colors || []; if (cols.length && mine.color >= cols.length) mine.color = 0;
+      node.replaceChildren(el('div', { className: 'ropts' }, el('label', {}, el('span', { textContent: 'Car' }), sel), el('label', {}, el('span', { textContent: 'Gearbox' }), tr)),
+        ...(cols.length ? [el('div', { className: 'colors' }, el('span', { textContent: 'Colour' }), el('div', { className: 'swatches' }, ...cols.map((c, i) => el('button', { type: 'button', className: 'sw' + (i === mine.color ? ' on' : ''), title: `Colour ${i + 1}`, ariaLabel: `Colour ${i + 1}`, ariaPressed: String(i === mine.color), onclick: () => { mine.color = i; if (mine.car === mine.pick) mine.pickColor = i; saveMine(); draw1(); } }, swatch(c)))))] : []));
+    };
+    draw1();
+    if (!cars) gameCars(d.gameDir).then((c) => { if (c) { cars = c; draw1(); } }).catch(() => {});
+    return { node, get: () => ({ car: (r.cheatCars === 'pick' && GO_CAR.test(mine.cheat || '') ? mine.cheat : '') || mine.car, trans: mine.trans, color: mine.color }) };
+  }
   return {
-    draw, overlayOn: () => { if (net.id) overlayBox().hidden = false; }, carFor: () => ({ ...mine }),
+    picker, draw, overlayOn: () => { if (net.id) overlayBox().hidden = false; }, carFor: () => ({ ...mine }),
     aidsChanged: () => { if (net.id) net.setMe({ aids: d.aids() }); },        // the game options changed (Options)
   };
 }

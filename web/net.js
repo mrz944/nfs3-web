@@ -269,7 +269,7 @@ export class Net extends EventTarget {
     if (m.t === 'rooms') { if (typeof m.cc === 'string' && !this.id) this.cc = m.cc; this.rooms = m.rooms; this.emit('rooms', m.rooms); }
     else if (m.t === 'welcome' && m.resumed) this.onResumed(m);
     else if (m.t === 'welcome') {
-      this.id = m.id; this.room = m.room; this.info = m.info; this.token = m.token; this.cc = m.cc || '';
+      this.id = m.id; this.room = m.room; this.info = m.info; this.token = m.token; this.cc = m.cc || ''; this.pid = m.pid || '';     // pid: who we are in a tournament (cups.mjs)
       this.launchSeen = m.lobby?.launch?.id;     // new in the room: a launch going on isn't ours
       this.setLobby(m.lobby); this.watchLinks();
       for (const p of m.peers) this.addPeer(p.id, p.name, true, p.state, p.cc);   // we are the newcomer: we call them
@@ -278,11 +278,15 @@ export class Net extends EventTarget {
     } else if (m.t === 'error' && m.code === 'resume') {
       clearTimeout(this.resumeTimer); this.lostAt = 0; this.emit('log', 'disconnected from the online server (our place in the room was gone)');
       this.dropRoom(); this.emit('disconnected');
-    } else if (m.t === 'error') { const e = new Error(m.error); e.code = m.code; this.waiting?.reject(e); this.waiting = null; }
+    } else if (m.t === 'error') { const e = new Error(m.error); e.code = m.code; if (m.room) e.room = m.room; this.waiting?.reject(e); this.waiting = null; }
     else if (m.t === 'join') { if (this.lobby && m.me) this.lobby.members[m.id] = m.me; this.addPeer(m.id, m.name, false, 'lobby', m.cc); this.emit('log', `${m.name} joined the room`); this.emit('status'); }
     else if (m.t === 'leave') { if (this.lobby) delete this.lobby.members[m.id]; const p = this.peers.get(m.id); if (p) { this.closePeer(m.id); this.emit('log', `${p.name} left`); this.emit('status'); } }
     else if (m.t === 'race' && this.lobby) { this.lobby.race = m.race; this.emit('lobby'); }
     else if (m.t === 'me' && this.lobby) { const { t, id, ...me } = m; this.lobby.members[id] = me; this.emit('lobby'); }
+    // the room's tournament (cups.mjs): how it stands, its laps as they happen, why something can't be
+    else if (m.t === 'cup' && this.lobby) { this.lobby.cup = m.cup; this.lobby.cupAt = performance.now(); this.lobby.cupLive = null; this.emit('lobby'); this.emit('cup'); }
+    else if (m.t === 'cuplive' && this.lobby) { this.lobby.cupLive = m.live; this.emit('cup'); }
+    else if (m.t === 'cupno') this.emit('cupno', m.text);
     else if (m.t === 'results' && this.lobby) { this.lobby.results = m.results; this.emit('lobby'); }
     else if (m.t === 'auto' && this.lobby) { this.lobby.members[m.id] = { ...this.lobby.members[m.id], auto: m.state }; this.emit('lobby'); }
     else if (m.t === 'chat' && this.lobby) { this.lobby.chat.push(m.line); if (this.lobby.chat.length > 50) this.lobby.chat.shift(); this.emit('chat', m.line); }
@@ -330,7 +334,8 @@ export class Net extends EventTarget {
     return promise;
   }
   // mods: this browser's Mods setting (a room made here races with it)
-  create(room, name, mods) { return this.request({ t: 'create', room, name, mods: !!mods }); }
+  // cup: a tournament for it, new (its set-up, cup.js) or to go on with ({id})
+  create(room, name, mods, cup) { return this.request({ t: 'create', room, name, mods: !!mods, ...(cup ? { cup } : {}) }); }
   join(code, name, password, mods) { return this.request({ t: 'hello', room: code, name, password, mustExist: true, mods: !!mods }); }
   // Quick Race: the server picks the fullest waiting room we can join, or makes one with this race
   quick(name, race, mods) { return this.request({ t: 'quick', name, race, mods: !!mods }); }
@@ -338,7 +343,7 @@ export class Net extends EventTarget {
   // ---- the room as the race's lobby (lobby.mjs)
   setLobby(l) {
     if (!l) { this.lobby = null; return; }
-    this.lobby = { ...l, chat: [...(l.chat || [])], members: { ...(l.members || {}) }, at: performance.now() };
+    this.lobby = { ...l, cupAt: performance.now(), chat: [...(l.chat || [])], members: { ...(l.members || {}) }, at: performance.now() };
     this.emit('lobby');
   }
   get isOwner() { return !!this.lobby && this.lobby.owner === this.id; }
@@ -346,7 +351,10 @@ export class Net extends EventTarget {
   get countdownLeft() { const l = this.lobby; return !l || l.phase !== 'countdown' ? 0 : l.held ? l.left : Math.max(0, l.left - (performance.now() - l.at)); }
   setRace(race) { this.send({ t: 'race', race }); }
   setMe(me) { this.send({ t: 'me', ...me }); }
-  sendResults(launch, players) { if (this.id) this.send({ t: 'results', launch, players }); }
+  // me: which car was this player's own (its slot): results go by cars, not names
+  sendResults(launch, players, me) { if (this.id) this.send({ t: 'results', launch, players, me }); }
+  cupDo(what, more = {}) { if (this.id) this.send({ t: 'cup', do: what, ...more }); }
+  sendLap(launch, lap, ticks, car) { if (this.id) this.send({ t: 'lap', launch, lap, ticks, car }); }
   // the game's autopilot, for this launch (lobby.mjs: only a launch's own players, about it, count)
   setAuto(state, launch) {
     if (this.lobby) this.lobby.members[this.id] = { ...this.lobby.members[this.id], auto: state };

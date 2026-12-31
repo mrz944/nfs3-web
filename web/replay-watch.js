@@ -58,8 +58,8 @@ export async function sendLateReplay({ dir, key, skip = () => false, lapAt = () 
 }
 
 // dir: the game's folder (OPFS); race(): the current race; key(): the player key (token);
-// skip(): true while mods are on
-export async function watchReplay({ dir, race, key, skip = () => false, log = () => {}, every = 4000 }) {
+// skip(): true while mods are on; taken(): the server has the replay
+export async function watchReplay({ dir, race, key, skip = () => false, taken = () => {}, log = () => {}, every = 4000 }) {
   const read = () => readReplay(dir);
   const f = await read();
   let stamp = f ? f.lastModified : 0, seen = f ? await digest(f).catch(() => '') : '', busy = false;
@@ -81,6 +81,7 @@ export async function watchReplay({ dir, race, key, skip = () => false, log = ()
       const d = await res.json().catch(() => ({}));
       if (res.status < 500 && res.status !== 429) markSent(h);
       log(res.ok ? `replay: sent, linked to the laps of race ${r.id}` : `replay: not taken (${d.error || res.status})`);
+      if (res.ok) taken();
     } catch (e) { log('replay: not sent:', e.message); } finally { busy = false; }
   }
   const timer = setInterval(look, every);
