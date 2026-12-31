@@ -51,6 +51,7 @@ export const CHANNELS = [
   // racing together: find people here, talk while racing in the voice channels (limit: players per room)
   { key: 'race', kind: 'category', name: 'Race together', was: ['Voice Channels'] },
   { key: 'lfr', kind: 'text', parent: 'race', name: 'find-a-race', topic: 'Want to race online? Say which game, which track if you like, and when (with your time zone), and post the invite link of your room from the start page. Then hop into a voice channel. Daily race on every site at 20:00 Polish time, on nfs3.xyz at 13:00 too.' },
+  { key: 'cups', kind: 'text', parent: 'race', name: 'tournaments', readonly: true, topic: 'Who won, and the new Weekly Cup on nfs3.xyz. Make your own: Play Online › Create Tournament.' },
   { key: 'lobby', kind: 'voice', parent: 'race', name: 'Lobby', was: ['General'] },
   { key: 'race1', kind: 'voice', parent: 'race', name: 'Race 1', limit: 8 },
   { key: 'race2', kind: 'voice', parent: 'race', name: 'Race 2', limit: 8 },
