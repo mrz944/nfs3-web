@@ -9,7 +9,10 @@
       ["improved", "Quick Race also joins a room whose player is driving alone, instead of opening another one."],
       ["new", "Tournaments: several races with points, set up under Play Online › Create Tournament. Online: everyone in one room, with breaks and standings between the races. Async: each player drives alone whenever they like until the end date, and the game sets up the track and car by itself."],
       ["new", "Every tournament has a link that shows how it stands and keeps the result. An online one can pause and go on another day, or end early."],
-      ["fixed", "Online rooms: the race no longer starts without the room's owner when the other players are ready first. It waits for them, unless they do nothing in the room for 2 minutes."]
+      ["fixed", "Online rooms: the race no longer starts without the room's owner when the other players are ready first. It waits for them, unless they do nothing in the room for 2 minutes."],
+      ["new", "The Weekly Cup: four races every week, driven alone whenever you like, with three tries each. It is on the start page, and the winner is posted in #tournaments on Discord."],
+      ["new", "Tournaments: Remind me, a button on a tournament's page and in its room. You get a notification before it goes on or ends, and one with the result."],
+      ["improved", "Tournaments: the owner of an online one can set when it starts or goes on."]
     ] },
     { "date": "2026-12-30", "items": [
       ["new", "Stats: a new tab with players, online players and races, hour by hour over the last 24 hours and day by day over the last 7."],
