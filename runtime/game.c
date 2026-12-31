@@ -97,11 +97,13 @@
 #define SPLIT_SCREEN 0x6fd3b0u           /* 1 with two players on one screen */
 static int instant = -1;
 /* What a room doesn't allow in its races (the race line's "inst=0", "at=0", "tune=0", runtime/autopilot.c):
- * each player's own game leaves it out there. Races alone keep the player's settings. */
+ * each player's own game leaves it out there. Races alone keep the player's settings,
+ * but for a tournament's (auto_alone). */
 enum { NO_INSTANT = 1, NO_GEARS = 2, NO_TUNING = 4 };
 static int ruled_out;
 void game_rules(int off) { if (off != ruled_out) rt_log("game: the room's rules leave out:%s%s%s%s", off & NO_INSTANT ? " instant steering" : "", off & NO_GEARS ? " AT+" : "", off & NO_TUNING ? " tuning" : "", off ? "" : " nothing"); ruled_out = off; }
-static int left_out(int what) { extern int net_local_car(void); return (ruled_out & what) && net_local_car() != -1; }
+extern int auto_alone(void);                     /* a tournament's race alone (runtime/autopilot.c): its rules count too */
+static int left_out(int what) { extern int net_local_car(void); return (ruled_out & what) && (net_local_car() != -1 || auto_alone()); }
 static int32_t steer_orig[8]; static uint8_t steer_held[8];
 #define GEAR_MARK(k) (PLAYER_BLOCKS + 0x6cu * (uint32_t)(k) + 0x3fu)   /* a byte (see the top) */
 #define GEAR_ON 0x47u                            /* 'G' */
@@ -231,7 +233,7 @@ static void speedrun_tuning(void) {
      * room's rules decide, and only where each game drives its own car (free running, runtime/net.c):
      * in step, the others' games would drive this car untuned */
     uint32_t mode = RD32(0x6fd3b8u);
-    int allowed = (me >= 0 ? tuned_online() : RD32(SPLIT_SCREEN) <= 1) && mode != 1 && mode != 2;
+    int allowed = (me >= 0 ? tuned_online() : RD32(SPLIT_SCREEN) <= 1 && !left_out(NO_TUNING)) && mode != 1 && mode != 2;
     float want[7]; speedrun_tune(want);
     for (int k = 0; k < 8; k++) {
         int local = me >= 0 ? k == me : k == 0 || (k == 1 && RD32(SPLIT_SCREEN) == 1);
@@ -241,6 +243,13 @@ static void speedrun_tuning(void) {
         else if (ours) { memcpy(blk, tune_orig[k], sizeof want); tune_held[k] = 0; }
     }
     memcpy(tune_set, want, sizeof want);
+}
+
+/* a tournament's race alone, its grid filled (auto_grid): where it allows no tuning, the player's own
+ * Car Tuning is out too (online the game leaves it out by itself) */
+void game_alone_grid(void) {
+    if (!(ruled_out & NO_TUNING)) return;
+    memcpy(G + TUNE_BLOCK(0), G + 0x55d024u, 7 * sizeof(float)); tune_held[0] = 0;
 }
 
 /* ------------------------------------------------- smarter automatic gearbox (see the top) */

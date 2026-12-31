@@ -2,7 +2,7 @@
  * section 6A) without anyone touching its menus. It does what the menus' own buttons do, by
  * calling the game's functions behind them and setting the values they set: no cursor, no clicks.
  *
- * The page (web/main.js):  rt_auto_start(role, seats, race, run)  role 1 host, 2 client; seats: players;
+ * The page (web/main.js):  rt_auto_start(role, seats, race, run)  role 1 host, 2 client, 4 a race alone; seats: players;
  *                                                       run: the page's number for this start
  *                          rt_auto_go(players)                host: start once this many are in and ready
  *                          rt_auto_leave()                    after a race, not in the next: out of its game
@@ -15,7 +15,13 @@
  *   a race: RT_AUTO_FINISH=s (every player's car finishes s seconds into the race, as if it had
  *   driven its laps), RT_AUTO_AGAIN=race (the next race, from the results screen),
  *   RT_AUTO_AGAIN_AS=host|client and RT_AUTO_AGAIN_SEATS=n for it, RT_AUTO_LEAVE=1 (out of the
- *   game from the results screen instead).
+ *   game from the results screen instead). RT_AUTO=alone: a race alone (RT_AUTO_RACE), and after it
+ *   those in RT_AUTO_AGAIN, with ; between them.
+ *
+ * A race alone (role 4; an Async tournament's, web/cups.mjs): Game Setup's One Player and the main
+ * menu's Race are pressed the game's own way, with the race, the car and the rules put in just
+ * before. What the player had there comes back once the race is over (own_keep, own_back). The
+ * report is the same as online; a race started again from the pause menu says so (AUTO_RESTARTED).
  *
  * After the race (found 2026-11-28): every game shows its results screen (postgame) and stays
  * there, connected, until the page starts the next race. Then a client leaves the game and joins
@@ -124,16 +130,20 @@ static uint32_t gcall(CPU *c, uint32_t fn, uint32_t eax, uint32_t edx, uint32_t 
 
 /* a button pressed the game's own way: the focus on it, then the press function with Enter;
  * returns the action code for the loop, or -1 when the menu has no such button */
-static int64_t press(CPU *c, uint32_t menu, const char *codelink) {
+static uint32_t focus(CPU *c, uint32_t menu, const char *codelink) {
     uint32_t w = gcall(c, 0x442a40u, menu, scratch_str(codelink), 0, 0);
-    if (!w) return -1;
+    if (!w) return 0;
     int idx = (int)((w - 0x604ee0u) / 0xbcu);                       /* the focused widget: 0x604ee0 + 0xbc * (menu+0x18 + menu+0x1a) */
     WR16(menu + 0x1a, (uint16_t)(idx - (int16_t)RD16(menu + 0x18)));
-    return gcall(c, 0x461270u, w, 0, 0xd, 0);
+    return w;
+}
+static int64_t press(CPU *c, uint32_t menu, const char *codelink) {
+    uint32_t w = focus(c, menu, codelink);
+    return w ? (int64_t)gcall(c, 0x461270u, w, 0, 0xd, 0) : -1;
 }
 
 /* ---------------------------------------------------------------- reporting */
-enum { AUTO_OFF = 0, AUTO_MENUS = 1, AUTO_CREATED = 2, AUTO_JOINED = 3, AUTO_READY = 4, AUTO_RACING = 5, AUTO_LOBBY = 6, AUTO_RESULTS = 7, AUTO_FAILED = 9 };
+enum { AUTO_OFF = 0, AUTO_MENUS = 1, AUTO_CREATED = 2, AUTO_JOINED = 3, AUTO_READY = 4, AUTO_RACING = 5, AUTO_LOBBY = 6, AUTO_RESULTS = 7, AUTO_RESTARTED = 8, AUTO_FAILED = 9 };
 static int state;
 static int run;                                   /* the page's number for the current start (rt_auto_start) */
 static void report(int s) {
@@ -191,11 +201,14 @@ static void spec_game(void) {
  * callers' return addresses below), the police and traffic after the racers are filled in again as
  * the room has it ("cops=6,cars=2" in the race line, everyone's: each game sets up its own grid).
  * Kept to what the game has alone: 6 police, 7 traffic (4 in a pursuit), 16 cars in all. */
+static int alone;                                 /* a race alone is being started or driven (role 4) */
+int auto_alone(void) { return alone; }
 int auto_grid(CPU *c) {
     enum { SLOTS = 0x6fd52c, SLOT = 0x6c };
     uint32_t from = RD32(c->r[ESP]); int pursuit = from == 0x474c3au;
-    { extern void cheats_grid(int online_race), laps_new_race(void); laps_new_race(); cheats_grid((pursuit || from == 0x473ea8u) && RD32(0x6fd3b0u) >= 2); }
-    if ((!pursuit && from != 0x473ea8u) || RD32(0x6fd3b0u) < 2 || (grid_cops < 0 && grid_traffic < 0)) return 0;
+    { extern void cheats_grid(int online_race), laps_new_race(void); laps_new_race(); cheats_grid((pursuit || from == 0x473ea8u) && (RD32(0x6fd3b0u) >= 2 || alone)); }
+    { extern void game_alone_grid(void); if (alone) game_alone_grid(); }
+    if ((!pursuit && from != 0x473ea8u) || (RD32(0x6fd3b0u) < 2 && !alone) || (grid_cops < 0 && grid_traffic < 0)) return 0;
     int racers = (int)(RD32(0x6fd518u) + RD32(0x6fd51cu) + RD32(0x6fd520u));
     int cops = pursuit ? (int)RD32(0x6fd524u) : 0, traffic = (int)RD32(0x6fd528u);
     if (pursuit && grid_cops >= 0 && !RD32(0x6fd51cu)) cops = grid_cops > 6 ? 6 : grid_cops;       /* (a player in a police car: the game's own, they are the police) */
@@ -239,6 +252,7 @@ static void apply_race(void) {
     }
     rt_log("auto: race set: %s", race_spec);
 }
+static int own_kept; static uint32_t own_car, own_color;   /* a race alone: the player's own settings are kept; the car whose colour was changed, its colour before (own_back) */
 /* the player's car (cars 0x6fd2bc: the car list's index; the car records, 0x439a50(index), have
  * the car's folder name at +0x110), gearbox (trans 0x6fd2d4: manual, automatic) and colour (the
  * Colour button: 0x439760(car) colours, 0x4397d0(car, player 0, index) sets one) */
@@ -260,11 +274,39 @@ static void apply_me(CPU *c) {
     if (car >= 0) WR32(0x6fd2bcu, (uint32_t)car);
     if (trans == 0 || trans == 1) WR32(0x6fd2d4u, (uint32_t)trans);
     uint32_t id = RD32(0x6fd2bcu);
-    if (color >= 0 && color < (int)gcall(c, 0x439760u, id, 0, 0, 0)) gcall(c, 0x4397d0u, id, 0, (uint32_t)color, 0);
+    if (color >= 0 && color < (int)gcall(c, 0x439760u, id, 0, 0, 0)) {
+        if (own_kept && own_car == 0xffffffffu) { own_car = id; own_color = gcall(c, 0x439790u, id, 0, 0, 0); }
+        gcall(c, 0x4397d0u, id, 0, (uint32_t)color, 0);
+    }
     { extern void cheats_mark(void); cheats_mark(); }
     rt_log("auto: my car %u, gearbox %u, colour %u", id, RD32(0x6fd2d4u), gcall(c, 0x439790u, id, 0, 0, 0));
 }
 
+/* A race alone uses the player's own menus, so what they had set there is kept, and put back when the
+ * race is over: the race's settings, car, gearbox, the car's colour and typed cheat codes. */
+#define CHEATS 0x6fd4fcu                          /* GOFAST 1, GO<nn> 2 and others (runtime/game.c); GO<nn>'s number after it */
+static const uint32_t OWN[] = { 0x6fd3b8u, 0x5556d8u, 0x6fd4acu, 0x6fd4b0u, 0x6fd4b4u, 0x6fd4c0u, 0x6fd4c4u, 0x6fd4c8u, 0x6fd4ccu, 0x6fd504u, 0x6fd4d0u, 0x6fd4f0u,
+    0x6fd4d4u, 0x6fd4e8u, 0x6fd474u, 0x6fd484u, 0x6fd488u, 0x6fd47cu, 0x6fd480u, 0x6fd2bcu, 0x6fd2d4u, CHEATS, CHEATS + 4u };
+static uint32_t own[sizeof OWN / sizeof *OWN];
+static void own_keep(void) {
+    if (own_kept) return;
+    for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++) own[i] = RD32(OWN[i]);
+    own_kept = 1; own_car = 0xffffffffu;
+}
+static void own_back(CPU *c) {
+    if (!own_kept) return;
+    if (own_car != 0xffffffffu) gcall(c, 0x4397d0u, own_car, 0, own_color, 0);
+    for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++) WR32(OWN[i], own[i]);
+    own_kept = 0; rt_log("auto: the player's own settings are back");
+}
+/* the race, car, gearbox and colour for a race alone. Typed cheat codes are off: it has those of its
+ * race line, as online (runtime/cheats.c) */
+static void apply_alone(CPU *c) {
+    own_keep();
+    apply_race();
+    apply_me(c);
+    WR32(CHEATS, 0);
+}
 /* The race's results, for the page (Module.onRaceResults) and the log: each player's car, from
  * the car table (0x5efac8): +0x2bc 2 this machine's player, 1 another player, 0 none or the
  * computer; +0x1f0 its slot, +0x2c4 3 finished (4: out, busted in Hot Pursuit), +0x204 laps done,
@@ -275,6 +317,13 @@ static void apply_me(CPU *c) {
  * game in the race has the same cars (lockstep), so every page gets the same results. Names:
  * the game's lobby records (0x79f5f8, 0x60 each, the name at +1), whose slots are at 0x7a227a. */
 static char results_json[2048];
+/* A race alone is timed by the player's own game, so the report says how fast the game ran ("pace":
+ * the race clock's time in per cent of the real time that passed while it moved; 100 as it should
+ * be). A game that can't keep up runs slower than real time, which makes driving easier. Counted
+ * until the player's car is in, without pauses. */
+#define RACE_CLOCK 0x7d3684u                      /* 1/64 s */
+static double pace_real, pace_at; static uint32_t pace_clock, pace_ticks; static int pace_on;
+static int pace(void) { return pace_real > 1000 ? (int)(pace_ticks * 1000.0 / 64.0 * 100.0 / pace_real + 0.5) : 0; }
 static void results(void) {
     extern int net_local_car(void);
     struct { int slot, done, laps; uint32_t time, best, dist; char name[16], car[5]; } r[8];
@@ -308,6 +357,7 @@ static void results(void) {
         if (sw) { __typeof__(r[0]) x = r[i]; r[i] = r[j]; r[j] = x; }
     }
     int k = snprintf(results_json, sizeof results_json, "{\"me\":%d,\"laps\":%u,\"type\":%u,\"track\":%u,\"players\":[", me < 0 ? 0 : me, race_laps, RD32(0x6fd3b8u), RD32(0x6fd4acu));
+    if (alone) k = snprintf(results_json, sizeof results_json, "{\"me\":0,\"alone\":1,\"pace\":%d,\"laps\":%u,\"type\":%u,\"track\":%u,\"players\":[", pace(), race_laps, RD32(0x6fd3b8u), RD32(0x6fd4acu));
     for (int i = 0; i < n && k < (int)sizeof results_json - 160; i++)
         k += snprintf(results_json + k, sizeof results_json - (size_t)k, "%s{\"slot\":%d,\"place\":%d,\"name\":\"%s\",\"car\":\"%s\",\"done\":%d,\"laps\":%d,\"time\":%u,\"best\":%u}",
                       i ? "," : "", r[i].slot, i + 1, r[i].name, r[i].car, r[i].done, r[i].laps, r[i].time, r[i].best);
@@ -332,7 +382,7 @@ static int all_ready(int players) {
 
 /* ---------------------------------------------------------------- the walk */
 static int cmd_pending(void);                     /* a page command waits (below) */
-static int role;                                  /* 0 not yet, -1 off, 1 host, 2 client, 3 leaving the last race's game */
+static int role;                                  /* 0 not yet, -1 off, 1 host, 2 client, 3 leaving the last race's game, 4 a race alone */
 static int seats = 2;                             /* players in the race */
 static int go_players;                            /* host: minimum players to start with, 0 until the page says go */
 static double go_after;                           /* natively: RT_AUTO_GO=ms in the game's lobby */
@@ -362,14 +412,40 @@ static int right_lobby(void) {
 /* the step for the shown menu, from inside its tick; returns an action code for the loop (0: none) */
 static void begin(int r, int n, const char *race, int rn);
 void rt_auto_start(int r, int n, const char *race, int rn);
-static char again[512];                           /* natively: RT_AUTO_AGAIN=race, raced after the first */
+static char again[1024];                          /* natively: RT_AUTO_AGAIN=race, raced after the first */
 static int again_as, again_seats, redone;          /* natively: RT_AUTO_AGAIN_AS=host|client, RT_AUTO_AGAIN_SEATS=n for it */
+/* a race alone: Game Setup, its One Player button, the main menu, its Race button. From an online
+ * race's results: out of that game first, as in step(). */
+static uint32_t step_alone(CPU *c, uint32_t menu, const char *m, double t) {
+    if (tries++ >= 5) { if (tries < 8) { rt_log("auto: alone: stuck on %s", m); report(AUTO_FAILED); own_back(c); alone = 0; role = -1; } return 0; }
+    next_try = t + 2000;
+    if (!strcmp(m, "postgame")) {
+        if (RD32(0x6fd3b0u) >= 2 && !RD16(0x7a22dau)) gcall(c, 0x44e4c0u, 0, 0, 0, 0);
+        return 0xb;                                                  /* to Game Setup (or, a host, to its lobby) */
+    }
+    if (!strcmp(m, "mainmult")) return 4;                            /* a lobby from before: out of it */
+    if (!strcmp(m, "setup")) {
+        /* the One Player button (0x452f20): one player, not split, not online, this machine the host;
+         * then a box asks for the kind of race, and its answer (0x452ac0) sets it and gives code 5,
+         * the button's next menu. The race's own settings set the kind. */
+        if (!focus(c, menu, "SETUP_ONEPLAYERBUTTON")) return 0;
+        own_keep();
+        WR32(0x6fd3b0u, 0); WR32(0x6fd50cu, 0); WR32(0x7a22e0u, 0); WR16(0x7a22dau, 1);
+        apply_race();
+        return 5;
+    }
+    if (strcmp(m, "main")) { rt_log("auto: alone: to setup from %s", m); return to_menu("setup"); }
+    apply_alone(c);
+    int64_t code = press(c, menu, "racenow");
+    rt_log("auto: alone: pressed Race -> %d", (int)code);
+    return code > 0 ? (uint32_t)code : 0;
+}
 static uint32_t step(CPU *c, uint32_t menu) {
     const char *m = menu_name(menu);
     double t = now_ms();
     int lobby = !strcmp(m, "mainmult");
     if (strcmp(m, step_menu)) {                                      /* the real menu tick has already run */
-        if (!step_menu[0] || lobby) apply_me(c);                     /* my car, before the lobby sends it */
+        if (role != 4 && role != 3 && (!step_menu[0] || lobby)) apply_me(c);        /* my car, before the lobby sends it (3: leaving, the car stays the player's) */
         snprintf(step_menu, sizeof step_menu, "%s", m); menu_since = t; tries = 0;
         next_try = t;
         if (lobby && right_lobby()) {                                /* (else: left below, then created or joined anew) */
@@ -386,6 +462,7 @@ static uint32_t step(CPU *c, uint32_t menu) {
         return 0;
     }
 
+    if (role == 4) return step_alone(c, menu, m, t);
     if (!strcmp(m, "postgame")) {                                    /* after a race: out of the results screen */
         /* It has the lobby's Ready to Race / Start Race, but only the lobby (mainmult's tick,
          * 0x4415f2 -> 0x49a520) sends a player's car, gearbox and ready flag, and after a race the
@@ -505,6 +582,7 @@ static uint32_t after(CPU *c, uint32_t menu) {
     if (!strcmp(m, "postgame") && getenv("RT_AUTO_LEAVE") && t - menu_since > 3000 && role > 0 && role != 3) { void rt_auto_leave(void); rt_auto_leave(); return 0; }   /* natively (tests) */
     if (!strcmp(m, "postgame") && again[0] && t - menu_since > 3000) {   /* natively: RT_AUTO_AGAIN=race, the next race */
         char race[512]; snprintf(race, sizeof race, "%s", again); again[0] = 0;
+        char *more = strchr(race, ';'); if (more) { snprintf(again, sizeof again, "%s", more + 1); *more = 0; }
         rt_auto_start(again_as ? again_as : role, again_seats ? again_seats : seats, race, run + 1);   /* as the page does: queued */
     }
     return 0;
@@ -516,6 +594,13 @@ static struct { uint32_t menu, orig; } hooks[HOOKS]; static int nhooks;
 static uint32_t hook_thunk;
 static uint32_t orig_tick(uint32_t menu) { for (int i = 0; i < nhooks; i++) if (hooks[i].menu == menu) return hooks[i].orig; return 0; }
 static void hook_menu(uint32_t menu);
+/* a race alone is over and its results screen left (what is there, the replay too, goes by the race's
+ * settings), or an online race starts */
+static int own_over(uint32_t menu) {
+    const char *m = menu_name(menu);
+    if (!own_kept || (role == 4 && !raced)) return 0;
+    return (role > 0 && role != 4) || (strcmp(m, "postgame") && strncmp(m, "ps", 2) && strcmp(m, "pause"));
+}
 static uint32_t hook_tick(CPU *c, const uint32_t *a) {
     (void)a;
     uint32_t menu = c->r[EAX], orig = orig_tick(menu);
@@ -525,6 +610,7 @@ static uint32_t hook_tick(CPU *c, const uint32_t *a) {
     if (orig == 0x440810u && (role == 1 || role == 2) && !raced)
         WR32(0x5f3fecu, RD32(0x79c1a4u) + 1);
     uint32_t code = orig ? gcall(c, orig, menu, menu, c->r[EBX], c->r[ECX]) : 0;
+    if (own_over(menu)) own_back(c);
     if (code || role <= 0) return code;
     code = raced ? after(c, menu) : step(c, menu);
     /* Hook before a menu transition: IPX can start discovery before its first frame. */
@@ -545,18 +631,18 @@ static void unhook_all(void) {
 }
 
 static void begin(int r, int n, const char *race, int rn) {
-    role = r; seats = n < 2 ? 2 : n; go_players = 0; raced = 0; step_menu[0] = 0;
+    role = r; seats = n < 2 ? 2 : n; go_players = 0; raced = 0; step_menu[0] = 0; alone = r == 4;
     run = rn; state = -1;                         /* a new start: its first report goes out, whatever the last one said */
     snprintf(race_spec, sizeof race_spec, "%s", race ? race : "");
     spec_game();
-    rt_log("auto: %s, %d players, race %s", r == 1 ? "host" : "client", seats, race_spec[0] ? race_spec : "(the game's)");
+    rt_log("auto: %s, %d players, race %s", r == 1 ? "host" : r == 4 ? "alone" : "client", r == 4 ? 1 : seats, race_spec[0] ? race_spec : "(the game's)");
     report(AUTO_MENUS);
 }
 static void do_leave(void) {                      /* not in the next race: out of the last one's game */
     if (!raced && role > 0) return;
     rt_log("auto: leave the last race's game"); role = 3; raced = 0; step_menu[0] = 0;
 }
-static void do_stop(void) { if (role > 0) rt_log("auto: stopped"); role = -1; report(AUTO_OFF); }
+static void do_stop(void) { if (role > 0) rt_log("auto: stopped"); role = -1; alone = 0; report(AUTO_OFF); }
 
 /* The page's calls come on the browser's thread while the game's thread walks the menus: each
  * becomes a command (the race copied in), and autopilot_frame() carries them out in order on the
@@ -612,6 +698,25 @@ EMSCRIPTEN_KEEPALIVE
 #endif
 void rt_auto_stop(void) { cmd_put(CMD_STOP, 0, 0, NULL, 0); }
 
+/* every frame of a race alone: how fast the game runs (pace), and no Restart in the pause menu: a
+ * try is used up by it, so it is started from the page. A race started again all the same shows in
+ * its clock going back (AUTO_RESTARTED). */
+static void alone_frame(void) {
+    uint32_t menu = RD32(CUR_MENU), clock = RD32(RACE_CLOCK); double t = now_ms();
+    static int keep = -1; if (keep < 0) keep = getenv("RT_AUTO_RESTART") != NULL;       /* (tests: Restart stays) */
+    for (int i = (int16_t)RD16(menu + 0x18), n = 0; !keep && i >= 0 && n < 40; i++, n++) {       /* its widgets, as 0x442a40 looks through them */
+        uint32_t w = 0x604ee0u + 0xbcu * (uint32_t)i; if (w >= GUEST_SIZE - 0x1000 || !RD32(w)) break;
+        uint32_t s = RD32(w + 0x10); if (s && s < GUEST_SIZE - 32 && !strcmp((char *)G + s, "PSE_RESTART") && !(RD8(w + 4) & 1)) { WR8(w + 4, RD8(w + 4) | 1); rt_log("auto: alone: no Restart in the pause menu"); }
+    }
+    if (!pace_on) {                                                  /* the clock may still be the last race's */
+        if (clock < 64) { pace_on = 1; pace_clock = clock; pace_at = t; pace_real = 0; pace_ticks = 0; }
+        return;
+    }
+    if (clock + 64 < pace_clock) { rt_log("auto: alone: the race was started again"); report(AUTO_RESTARTED); pace_real = 0; pace_ticks = 0; pace_clock = clock; pace_at = t; report(AUTO_RACING); }
+    uint32_t car = 0; for (uint32_t k = 0; k < 8 && !car; k++) { uint32_t p = RD32(0x5efac8u + 4u * k); if (p && p < GUEST_SIZE - 0x1000 && RD32(p + 0x1f0) == 0) car = p; }
+    if (clock > pace_clock && !(car && RD32(car + 0x2c4) == 3)) { double dt = t - pace_at; pace_real += dt > 500 ? 500 : dt; pace_ticks += clock - pace_clock; }
+    pace_clock = clock; pace_at = t;
+}
 /* every frame (game_frame, on the game's thread): watch the menus, hook the shown one */
 void autopilot_frame(void) {
     static int env_read;
@@ -636,15 +741,19 @@ void autopilot_frame(void) {
     if (!role) {                                                     /* natively: RT_AUTO */
         const char *e = getenv("RT_AUTO");
         role = -1;
-        if (e && (!strcmp(e, "host") || !strcmp(e, "client"))) {
+        if (e && (!strcmp(e, "host") || !strcmp(e, "client") || !strcmp(e, "alone"))) {
             if (getenv("RT_AUTO_GO")) go_after = atof(getenv("RT_AUTO_GO"));
             if (getenv("RT_AUTO_AGAIN")) snprintf(again, sizeof again, "%s", getenv("RT_AUTO_AGAIN"));
             if (getenv("RT_AUTO_AGAIN_AS") && *getenv("RT_AUTO_AGAIN_AS")) again_as = !strcmp(getenv("RT_AUTO_AGAIN_AS"), "host") ? 1 : 2;
             if (getenv("RT_AUTO_AGAIN_SEATS")) again_seats = atoi(getenv("RT_AUTO_AGAIN_SEATS"));
-            begin(!strcmp(e, "host") ? 1 : 2, getenv("RT_AUTO_SEATS") ? atoi(getenv("RT_AUTO_SEATS")) : 2, getenv("RT_AUTO_RACE"), 1);
+            begin(!strcmp(e, "host") ? 1 : !strcmp(e, "alone") ? 4 : 2, getenv("RT_AUTO_SEATS") ? atoi(getenv("RT_AUTO_SEATS")) : 2, getenv("RT_AUTO_RACE"), 1);
         }
     }
-    if (role <= 0) { if (nhooks) unhook_all(); return; }
+    if (role <= 0) {
+        if (own_kept && m[0] && strcmp(m, "pause")) hook_menu(RD32(CUR_MENU));      /* (stopped after a race alone: own_over) */
+        else if (nhooks) unhook_all();
+        return;
+    }
     if (!m[0]) return;
     if (finish_at > 0 && !strcmp(m, "pause") && RD32(0x7d3684u) >= (uint32_t)(finish_at * 64)) {   /* natively: RT_AUTO_FINISH=s, every player finishes then (tests) */
         finish_at = 0;
@@ -659,11 +768,12 @@ void autopilot_frame(void) {
             rt_log("auto: test: car %d finished", k);
         }
     }
-    if (!strcmp(m, "pause")) { if (!raced) { raced = 1; finish_at = finish_after; unhook_all(); report(AUTO_RACING); } return; }
+    if (!strcmp(m, "pause")) { if (!raced) { raced = 1; pace_on = 0; finish_at = finish_after; unhook_all(); report(AUTO_RACING); } if (alone) alone_frame(); return; }
     if (raced) {                                                     /* after the race: back to the game's lobby */
         if (!strcmp(m, "mainmult")) { report(AUTO_LOBBY); role = -1; rt_log("auto: back in the game's lobby, done"); return; }
-        if (!strcmp(m, "postgame")) { if (state != AUTO_RESULTS) { results(); report(AUTO_RESULTS); } hook_menu(RD32(CUR_MENU)); }
-        else if (strncmp(m, "ps", 2) && state == AUTO_RACING) { rt_log("auto: out of the race, on %s", m); report(AUTO_LOBBY); }   /* (ps*: the pause menu's own) */
+        if (!strcmp(m, "postgame")) { if (state != AUTO_RESULTS) { results(); report(AUTO_RESULTS); alone = 0; } hook_menu(RD32(CUR_MENU)); }
+        else if (strncmp(m, "ps", 2) && state == AUTO_RACING) { rt_log("auto: out of the race, on %s", m); report(AUTO_LOBBY); alone = 0; }
+        if (own_kept) hook_menu(RD32(CUR_MENU));   /* (ps*: the pause menu's own) */
         return;
     }
     if (role == 1 && go_after > 0 && !go_players && !strcmp(m, "mainmult") && now_ms() - menu_since > go_after) { go_players = seats; rt_log("auto: go (RT_AUTO_GO), %d players", seats); }

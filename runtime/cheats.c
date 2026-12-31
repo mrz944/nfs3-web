@@ -21,7 +21,8 @@ enum { SLOTS = 0x6fd52c, SLOT = 0x6c, CAR_ID = 0x14, SIZE = 0x5c };             
 enum { MY_RECORD = 0x79f918, RECORDS = 0x79f5f0, RECORD = 0x60, MARK = 0x4d, MARKED = 0xC5 };   /* the lobby's records */
 #define CHEATS 0x6fd4fcu                         /* the codes' bits: GOFAST 1, GO<nn> 2 (runtime/game.c) */
 #define GO_CAR 0x6fd500u                         /* GO<nn>'s number */
-#define ONLINE() (RD32(0x6fd3b0u) >= 2)
+extern int auto_alone(void);                     /* a tournament's race alone (runtime/autopilot.c): as online */
+#define ONLINE() (RD32(0x6fd3b0u) >= 2 || auto_alone())
 
 static int fast, cars_on, my_car = -1;           /* the race line's */
 static int base[8] = {-1, -1, -1, -1, -1, -1, -1, -1};   /* on the grid: a cheat car's driver's normal car, -1 not one */
@@ -47,6 +48,11 @@ void cheats_mark(void) {
 void cheats_grid(int online_race) {
     for (int k = 0; k < 8; k++) base[k] = -1;
     if (!online_race || !cars_on) return;
+    if (auto_alone()) {                                                                     /* no lobby, no records: the one player */
+        uint32_t at = place(0) + CAR_ID;
+        if (my_car >= 0) { base[0] = (int)RD32(at); WR32(at, (uint32_t)go_id(my_car)); rt_log("cheats: driving GO%02d", my_car); }
+        return;
+    }
     for (uint32_t i = 0; i < 8; i++) {
         int k = (int16_t)RD16(0x7a227au + 2u * i); uint32_t r = RECORDS + RECORD * i;       /* whose place is the record's? */
         if (k < 0 || k >= (int16_t)RD16(0x7a2276u) || RD8(r + MARK) != MARKED || RD8(r + MARK + 1u) > 20) continue;
