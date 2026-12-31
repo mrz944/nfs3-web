@@ -22,7 +22,7 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clientCountry, clientIp, countTurnedAway, notOurPage, handleUpgrade, misses, listenRaw, liveGames, liveSummary, onRoomCreated, servedBuild, roomStats, setCups, setPlayers, setPlayLog, listedRooms } from './relay.mjs';
 import { createPush, dailyRace } from './push.mjs';
-import { createAlerts } from './discord.mjs';
+import { createAlerts, createNews } from './discord.mjs';
 import { createAnalytics } from './analytics.mjs';
 import { createOthers, shareRooms } from './others.mjs';
 import { raceText } from './lobby.mjs';
@@ -32,6 +32,7 @@ import { playersSection } from './player-stats.mjs';
 import { createUsage } from './usage.mjs';
 import { createReplays } from './replays.mjs';
 import { createCups } from './cups.mjs';
+import { createCupDates } from './cupdates.mjs';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)));
 let data = resolve(root, '..', 'build');          // --data DIR (below) moves it
@@ -196,7 +197,7 @@ setInterval(() => {
 // ?v=<build>: index.html and our .js files are rewritten on the way out, and a new build means
 // new addresses. Inside dist/nfs3.js the same goes for "nfs3.js" (its game threads load it
 // again) and "nfs3.wasm". sw.js keeps a fixed address (a service worker is identified by it).
-const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'stats.js', 'names.js', 'cup.js', 'cup.css', 'tournaments.js', 'dist/nfs3.js'];
+const SCRIPTS = ['main.js', 'mods.js', 'net.js', 'room.js', 'net-worker.js', 'audio-worklet.js', 'opfs.js', 'opfs-writer.js', 'replay-watch.js', 'stats.js', 'names.js', 'cup.js', 'cup.css', 'tournaments.js', 'notify.js', 'dist/nfs3.js'];
 let verCache = { t: 0, v: '' };
 function version() {
   if (Date.now() - verCache.t < 2000) return verCache.v;
@@ -207,7 +208,7 @@ function version() {
 }
 function versioned(text) {
   const v = version();
-  return text.replace(/(["'])(\.\/|\/)?(main\.js|names\.js|cup\.js|cup\.css|tournaments\.js|mods\.js|net\.js|room\.js|net-worker\.js|audio-worklet\.js|opfs\.js|opfs-writer\.js|replay-watch\.js|stats\.js|dist\/nfs3\.js|nfs3\.js|nfs3\.wasm)\1/g, (m, q, dot, f) => `${q}${dot || ''}${f}?v=${v}${q}`);
+  return text.replace(/(["'])(\.\/|\/)?(main\.js|names\.js|cup\.js|cup\.css|tournaments\.js|notify\.js|mods\.js|net\.js|room\.js|net-worker\.js|audio-worklet\.js|opfs\.js|opfs-writer\.js|replay-watch\.js|stats\.js|dist\/nfs3\.js|nfs3\.js|nfs3\.wasm)\1/g, (m, q, dot, f) => `${q}${dot || ''}${f}?v=${v}${q}`);
 }
 
 // players (players.mjs): a name, its laps and its logs, tied to the page's player key
@@ -238,6 +239,8 @@ const daily = dailyAt ? dailyRace(dailyAt, (m) => push.notify(m)) : null;
 if (dailyAt && !daily) { console.error('--daily needs HH:MM, or several: HH:MM,HH:MM'); process.exit(1); }
 // open rooms on Discord (discord.mjs): only where build/discord/ has a token and alerts.json
 createAlerts(join(data, 'discord'), { site: 'https://nfs3.xyz/', game: 'NFS III', list: listedRooms }).start();
+// tournaments: reminders, the weekly one (only with cups/weekly.json), the winner on Discord (cupdates.mjs)
+const cupDates = createCupDates({ dir: join(data, 'cups'), cups, push, news: createNews(join(data, 'discord')) }).start();
 
 // start page activity (/__live): who is online now, the most active players (time spent in
 // online games, from relay.mjs play-*.jsonl; per player, under the current name, or per name
@@ -265,12 +268,12 @@ function topPlayers() {
 }
 const others = createOthers('nfs3.xyz');
 async function live(res, brief) {
-  const around = brief ? null : await others();
+  const around = brief ? null : await others(), weekly = cupDates.weekly();
   let build = '';
   try { build = JSON.parse(readFileSync(join(root, 'dist', 'build-info.json'), 'utf8')).built || ''; } catch {}
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin' });
   if (brief) { const { racing, lobby, site } = liveSummary(); res.end(JSON.stringify({ racing, lobby, site, rooms: shareRooms(listedRooms(), raceText) })); return; }   // for the other games' sites
-  res.end(JSON.stringify({ ...liveSummary(), others: around, top: topPlayers(), daily: daily ? { next: daily.next(), starts: daily.starts(), time: daily.time } : null, build }));
+  res.end(JSON.stringify({ ...liveSummary(), others: around, top: topPlayers(), daily: daily ? { next: daily.next(), starts: daily.starts(), time: daily.time } : null, weekly: weekly && cups.brief(weekly), build }));
 }
 
 // ICE servers for the page's WebRTC links (/__ice). A third of the direct links never come up

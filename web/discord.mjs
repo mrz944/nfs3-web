@@ -7,6 +7,8 @@
 //
 // One message at a time, at most one per 10 minutes, for a room that has waited 30 s. It follows
 // the room (players, racing) and goes away with it, so the channel never fills up with closed rooms.
+//
+// createNews: messages that stay (tournaments, cupdates.mjs), in the channel "cups" of the same file.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mask, SPEC } from './lobby.mjs';
@@ -83,4 +85,27 @@ export function createAlerts(dir, { site, game, list, fetchFn = fetch, now = Dat
     } catch (e) { log('[discord] alert failed:', e.message); } finally { busy = false; }
   }
   return { tick, on, start() { setInterval(tick, ALERT.tickMs).unref(); return this; } };
+}
+
+// A tournament's name, a player's: letters, digits, spaces and a few signs, for the same reason
+export const plain = (s, or = 'A player') => mask(String(s ?? '')).replace(/[^\p{L}\p{N} _'.&!-]/gu, '').replace(/_/g, '\\_').replace(/\.(?=\S)/g, '. ').trim().slice(0, 48) || or;
+// post(text): true once it is up (or, without a channel, once the log has it)
+export function createNews(dir, { fetchFn = fetch, log = console.log } = {}) {
+  const read = (f) => { try { return readFileSync(join(dir, f), 'utf8').trim(); } catch { return ''; } };
+  const token = read('token'); let channel = ''; try { channel = String(JSON.parse(read('alerts.json')).cups || ''); } catch {}
+  const on = !!token && /^\d+$/.test(channel);
+  return {
+    on,
+    async post(content) {
+      if (!on) { log(`[discord] would post (no "cups" in alerts.json): ${content.split('\n')[0]}`); return true; }
+      try {
+        const r = await fetchFn(`https://discord.com/api/v10/channels/${channel}/messages`, {
+          method: 'POST', body: JSON.stringify({ content, allowed_mentions: { parse: [] }, flags: 4 }), signal: AbortSignal.timeout(10e3),
+          headers: { Authorization: 'Bot ' + token, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://github.com/mrz944/nfs3-web, 1)' },
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        log(`[discord] posted: ${content.split('\n')[0]}`); return true;
+      } catch (e) { log('[discord] news failed:', e.message); return false; }
+    },
+  };
 }

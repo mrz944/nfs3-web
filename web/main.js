@@ -119,6 +119,8 @@ window.addEventListener('unhandledrejection', (e) => log('ERROR (promise)', e.re
 import { Net } from './net.js';
 import { setupRoom } from './room.js';
 import { setupTournaments } from './tournaments.js';
+import { when as dateTime } from './cup.js';
+import { allOn, blocked, canNotify, loadNotify, onNotify, setAll } from './notify.js';
 import { carName, clock as lapTime, el, flag, flagged, trackName, TRACKS } from './names.js';
 
 const GAME_DIR = 'nfs3';
@@ -2017,7 +2019,7 @@ function setupOnline() {
     gameReady: () => gameHere, optionTags,
     // a game that is running has the Mods it started with (switching them counts from the next Start)
     modsOn: async () => (gameStarted ? modsOn : (await moddedPaths(await gameDir())).size > 0),
-    myId: () => net.pid, cupForm: (box, o) => tours?.form(box, o),
+    myId: () => net.pid, cupForm: (box, o) => tours?.form(box, o), remind: (id) => tours?.remind(id),
     // the game options a game takes when it starts: the running game's, else the page's
     aids: () => gameAids || { instant: !!settings.instant, gears: !!settings.gears, tuning: !!settings.tuning },
     gameRunning: () => gameStarted && !parked,
@@ -2549,6 +2551,10 @@ function setupActivity() {
           : [el('time', { textContent: `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` }), el('small', { textContent: 'hours to go' })]),
         ...(until <= 10 * 60e3 && !net.id ? [' ', el('a', { id: 'daily-join', href: '#race', textContent: 'Join ›' })] : [])));   // everyone in one room
     } else $('daily').hidden = true;
+    // the week's tournament (cupdates.mjs)
+    const w = d.weekly; $('weekly').hidden = !w;
+    if (w) $('weekly').replaceChildren(el('b', { textContent: w.name }), el('span', { textContent: `${w.races} races, drive them alone until ${dateTime(w.until)}` }),
+      el('span', { className: 'wl' }, ...(w.lead ? ['Leads: ', flagged(w.lead.n, w.lead.cc), ' · '] : []), el('a', { href: `#cup=${w.id}`, textContent: w.lead ? 'Beat them ›' : 'Be the first ›' })));
     if (d.build && buildInfo?.built && d.build !== buildInfo.built) {
       if (newerBuild !== d.build) { newerBuild = d.build; log(`a newer build is on the server (${d.build}, this page has ${buildInfo.built})`); reloadForUpdate(); }
       $('update').hidden = gameStarted;
@@ -2565,34 +2571,20 @@ function setupActivity() {
   setupNotify();
 }
 
-// "Notify me": a push when someone opens a room, and for the daily race (web/push.mjs, sw.js)
+// "Notify me": a push when someone opens a room, and for the daily race (notify.js, web/push.mjs)
 function setupNotify() {
   const b = $('notify');
-  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { b.hidden = true; return; }
-  let sub = null;
+  if (!canNotify()) { b.hidden = true; return; }
   const draw = () => {
-    b.hidden = false;
-    b.disabled = Notification.permission === 'denied';
-    b.textContent = Notification.permission === 'denied' ? 'Notifications are blocked in this browser' : sub ? '🔔 Notifications on (click to turn off)' : '🔔 Notify me when people race';
-    b.classList.toggle('on', !!sub);
+    b.hidden = false; b.disabled = blocked();
+    b.textContent = blocked() ? 'Notifications are blocked in this browser' : allOn() ? '🔔 Notifications on (click to turn off)' : '🔔 Notify me when people race';
+    b.classList.toggle('on', allOn());
   };
-  const reg = navigator.serviceWorker.register('sw.js').catch(() => null);
-  reg.then((r) => r?.pushManager.getSubscription()).then((s) => { sub = s || null; draw(); });
+  onNotify(draw);
+  me.ready.catch(() => {}).then(() => loadNotify(me.k));
   b.onclick = async () => {
-    const r = await reg; if (!r) return;
-    try {
-      if (sub) {
-        await fetch('__push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) });
-        await sub.unsubscribe(); sub = null; track('push', { on: false });
-      } else {
-        const { key } = await (await fetch('__push/key')).json();
-        const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-        sub = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
-        const res = await fetch('__push/subscribe', { method: 'POST', body: JSON.stringify(sub.toJSON()) });
-        if (!res.ok) throw new Error('the server did not take it');
-        track('push', { on: true });
-      }
-    } catch (e) { log('notifications:', e.message); }
+    const on = !allOn(); b.disabled = true;
+    try { await setAll(on); track('push', { on }); } catch (e) { log('notifications:', e.message); }
     draw();
   };
 }

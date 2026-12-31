@@ -49,6 +49,7 @@ const tryWords = (t) => (t.state === 'quit' ? TRY.quit[t.why] || 'quit' : TRY[t.
 //      drive(i): Async, drive race i (none: not here), driveHref(i): ... or a link to where it can be,
 //      act(do, more): the owner's buttons, replay(rp, name, cup, i): put a replay in the game (none: a download),
 //      join(code, locked) / joinHref(code), cont() / contHref: into its room, go on with it,
+//      remind: { on, blocked, set(on) } this browser's reminders for it (notify.js), none: it can't,
 //      box(i): a node to put under race i (the main page's car picker), note: a node under the title }
 export function drawCup(box, c, o = {}) {
   const st = (box._cup ||= { open: new Set(), id: '' });
@@ -74,12 +75,12 @@ export function drawCup(box, c, o = {}) {
   let says = '';
   if (over) says = c.how === 'date' ? 'It is over: the end date came.' : done < n || (async && c.races.some((r) => r.st !== 'done')) ? `Ended after ${done} of ${n} races.` : `Over: all ${n} races are driven.`;
   else if (async) says = '';
-  else if (!c.room) says = done ? `Paused after ${done} of ${n} races.${c.next ? ` It goes on ${when(c.next)}.` : ''}${c.stale - Date.now() < 10 * 864e5 ? ` Without another race it ends by itself on ${day(c.stale)}.` : ''}` : `Not started yet.${c.next ? ` It starts ${when(c.next)}.` : ''}`;
-  else if (c.room.mode === 'setup') says = `Starts soon: ${plural(n, 'race')}, ${minutes(lasts(c.races, c.set.brk))}.`;
+  else if (!c.room) says = done ? `Paused after ${done} of ${n} races.${due(c, 'goes on', 'go on')}${c.stale - Date.now() < 10 * 864e5 ? ` Without another race it ends by itself on ${day(c.stale)}.` : ''}` : `Not started yet.${due(c, 'starts', 'start')}`;
+  else if (c.room.mode === 'setup') says = `${c.next > Date.now() ? `Starts ${when(c.next)}` : 'Starts soon'}: ${plural(n, 'race')}, ${minutes(lasts(c.races, c.set.brk))}.`;
   else if (c.room.mode === 'race' || c.room.mode === 'results') says = `Race ${next + 1} of ${n} is on · ${T(next)}`;
   else if (c.room.stuck) says = `Race ${next + 1} of ${n} (${T(next)}) broke off. ${c.owner.n} chooses how it goes on.`;
   else if (c.room.mode === 'break') says = o.room ? `Next: race ${next + 1} of ${n} · ${T(next)}` : null;                                         // (counts down, below)
-  else if (c.room.mode === 'wait') says = c.state === 'paused' ? `Paused after ${done} of ${n} races. Next: ${T(next)}` : `Waiting for 2 players to be ready. Next: race ${next + 1} of ${n} · ${T(next)}`;
+  else if (c.room.mode === 'wait') says = c.state === 'paused' ? `Paused after ${done} of ${n} races.${due(c, 'goes on', 'go on')} Next: ${T(next)}` : `Waiting for 2 players to be ready. Next: race ${next + 1} of ${n} · ${T(next)}`;
   if (async && !over) line.append(el('b', { textContent: `Open until ${when(c.set.until)}` }), ` · ${plural(c.table.length, 'player')}${c.on ? ` · ${c.on} driving now` : ''}`, ...(mine ? [` · you have driven ${mine.races.filter((r) => r.tries.some((t) => t.state === 'done')).length} of ${n} races`] : []));
   else if (says === null) { line.append(`Next race ${c.room.held ? '(stopped) ' : ''}in `, el('b', { className: 'cleft', textContent: mmss(left) }), ` · race ${next + 1} of ${n} · ${T(next)}`); if (!c.room.held) line.querySelector('.cleft').dataset.end = String((o.at || performance.now()) + c.room.left); }
   else line.append(says);
@@ -90,6 +91,7 @@ export function drawCup(box, c, o = {}) {
   }
   if (!o.room && mine?.cont) acts.append(o.cont ? btn(done ? 'Continue' : 'Open its room', o.cont, 'gold', 'Opens a room for it, for the players to come to') : link(done ? 'Continue' : 'Open its room', o.contHref || '#', 'gold'));
   if (!c.copy) acts.append(copyButton(c.id));
+  if (o.remind && !over && (!o.room || c.state === 'paused' || (c.room?.mode === 'setup' && c.next))) acts.append(remindButton(o.remind, async));
   head.append(line, acts); if (o.note) head.append(o.note);
 
   // ---- the order on the road: at the last line each one crossed
@@ -177,6 +179,10 @@ export function drawCup(box, c, o = {}) {
   // ---- its owner's part
   const own = [];
   if (mine?.own && o.act) {
+    if (!async && !over && (!c.room || ['setup', 'wait'].includes(c.room.mode))) {         // the date, for the players and their reminders
+      const at = el('input', { type: 'datetime-local', value: c.next ? local(c.next) : '', ariaLabel: 'Date' }); at.onchange = () => { const t = new Date(at.value).getTime(); if (!at.value || t > Date.now()) act('next', { next: at.value ? t : 0 }); };
+      own.push(el('div', { className: 'ropts' }, el('label', { title: 'Shown on its page. Players with "Remind me" on get a notification 30 minutes before.' }, el('span', { textContent: done ? 'It goes on (if you know when)' : 'It starts (if not now)' }), at)));
+    }
     const row = el('div', { className: 'cacts' }), ask = (q, d, more) => () => { if (confirm(q)) act(d, more); };
     const leads = c.table[0]?.total ? ` ${name(c.table[0].p)} wins with ${plural(c.table[0].total, 'point')}.` : '';
     if (o.room) {
@@ -219,6 +225,14 @@ export function drawCup(box, c, o = {}) {
   if (y) box.querySelector('.tablewrap').scrollLeft = y;
   if (focus?.isConnected === false && focus.textContent) [...box.querySelectorAll('button')].find((b) => b.textContent === focus.textContent)?.focus({ preventScroll: true });
 }
+// " It goes on Fri 8 Jan, 20:00." or, once that has passed without it, that it was to
+const due = (c, will, was) => (!c.next ? '' : c.next > Date.now() ? ` It ${will} ${when(c.next)}.` : ` It was to ${was} ${when(c.next)}.`);
+function remindButton(r, async) {
+  const b = el('button', { type: 'button', className: `small secondary remind${r.on ? ' on' : ''}`, ariaPressed: String(r.on), disabled: r.blocked, textContent: r.blocked ? 'Notifications are blocked' : r.on ? '🔔 Reminder on' : '🔔 Remind me',
+    title: r.blocked ? 'This browser blocks notifications from this site' : `A notification in this browser ${async ? 'a day before it ends' : 'before it goes on and when its room is open'}, and one with the result${r.on ? '. Click to turn it off' : ''}` });
+  b.onclick = () => { b.disabled = true; r.set(!r.on); };
+  return b;
+}
 const TRIES = [1, 2, 3, 5, 10, 0];
 const local = (t) => { const d = new Date(t - new Date(t).getTimezoneOffset() * 60e3); return d.toISOString().slice(0, 16); };
 function copyButton(id) {
@@ -235,8 +249,8 @@ export const lasts = (races, brk = 0) => races.reduce((s, r) => s + LAP_SECS[r.t
 // list: cups.mjs brief(); o: { href(id), own: show what is theirs }
 export function cupList(box, list, o = {}) {
   box.replaceChildren(...list.map((b) => {
-    const state = b.state === 'ended' ? `over, ${b.driven} of ${b.races} races` : b.mode === 'async' ? `open until ${when(b.until)}` : b.room ? (b.room.mode === 'setup' ? 'starts soon' : `race ${b.room.race + 1} of ${b.races}, on now`) : b.driven ? `paused after ${b.driven} of ${b.races} races${b.next ? `, goes on ${when(b.next)}` : ''}` : 'not started yet';
-    return el('li', {}, el('a', { href: o.href(b.id) }, el('b', { textContent: b.name }), el('span', { className: `tag${b.room && b.state !== 'ended' ? ' race' : ''}`, textContent: b.mode === 'async' ? 'async' : 'online' }), ...(b.own && o.own ? [el('span', { className: 'tag', textContent: 'yours' })] : []),
+    const state = b.state === 'ended' ? `over, ${b.driven} of ${b.races} races` : b.mode === 'async' ? `open until ${when(b.until)}` : b.room ? (b.room.mode === 'setup' ? (b.next > Date.now() ? `starts ${when(b.next)}` : 'starts soon') : `race ${b.room.race + 1} of ${b.races}, on now`) : b.driven ? `paused after ${b.driven} of ${b.races} races${b.next > Date.now() ? `, goes on ${when(b.next)}` : ''}` : b.next > Date.now() ? `starts ${when(b.next)}` : 'not started yet';
+    return el('li', {}, el('a', { href: o.href(b.id) }, el('b', { textContent: b.name }), el('span', { className: `tag${b.room && b.state !== 'ended' ? ' race' : ''}`, textContent: b.weekly ? 'weekly' : b.mode === 'async' ? 'async' : 'online' }), ...(b.own && o.own ? [el('span', { className: 'tag', textContent: 'yours' })] : []),
       el('small', { textContent: `${state} · ${plural(b.players, 'player')}` }), ...(b.lead ? [el('span', { className: 'clead' }, b.state === 'ended' ? '🏆 ' : 'leads: ', flagged(b.lead.n, b.lead.cc), ` ${b.lead.pts}`)] : [])));
   }));
 }

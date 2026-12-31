@@ -335,11 +335,11 @@ export function setupRoom(d) {
     $('cup-card').hidden = !c;
     if (!c) { editing = null; box.replaceChildren(); return; }
     // (the room is drawn again every second: the card only when something in it changed, or clicks get lost)
-    const key = [L().cupAt, L().cupLive, d.myId(), net.isOwner]; if (!editing && box._drawn?.every((x, i) => x === key[i]) && box.childNodes.length) return;
+    const bell = d.remind?.(c.id), key = [L().cupAt, L().cupLive, d.myId(), net.isOwner, bell?.on]; if (!editing && box._drawn?.every((x, i) => x === key[i]) && box.childNodes.length) return;
     box._drawn = key;
     $('cup-room-name').textContent = c.name;
     if (editing) { if (editing.ok(c)) return; editing = null; $('cup-edit').hidden = true; $('cup-edit').replaceChildren(); }
-    drawCup(box, c, { me: d.myId(), mine: { own: c.owner.p === d.myId() }, at: L().cupAt, live: L().cupLive, room: true, act: (what, more) => net.cupDo(what, more), editAll, edit: editRace });
+    drawCup(box, c, { me: d.myId(), mine: { own: c.owner.p === d.myId() }, at: L().cupAt, live: L().cupLive, room: true, remind: bell, act: (what, more) => net.cupDo(what, more), editAll, edit: editRace });
   }
   const shut = () => { editing = null; $('cup-edit').hidden = true; $('cup-edit').replaceChildren(); drawCupCard(); };
   function editAll() {

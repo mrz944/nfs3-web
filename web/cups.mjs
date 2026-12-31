@@ -184,6 +184,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
   const real = (p) => (p.startsWith('n:') || !players ? p : players.resolve(p) || p);
   const nameOf = (c, p) => (p.startsWith('n:') || !players ? c.players[p]?.n || p.slice(2) : players.nameOf(real(p)) || (players.resolve(p) ? c.players[p]?.n : '') || 'a player');
   const same = (a, b) => !!a && !!b && real(a) === real(b);
+  const when = (t) => (Number.isFinite(t) && t > now() && t < now() + 60 * 864e5 ? t : 0);       // a date for an online one: 60 days ahead at most
   const inIt = (c, p) => Object.keys(c.players).some((x) => same(x, p));
   function enlist(c, p, n, cc) {
     const k = Object.keys(c.players).find((x) => same(x, p)) || p;
@@ -194,19 +195,24 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
   const over = (c) => c.state === 'ended';
   const raced = (c) => (c.mode === 'async' ? c.tries.some((t) => counts(t)) : c.races.some((r) => r.st === 'done'));
 
-  function make(setup, owner, listed) {
+  // more: what else belongs to it (cupdates.mjs: weekly)
+  function make(setup, owner, listed, more = {}) {
     let id; do id = code(8); while (cups.has(id) || existsSync(file(id)));
     const c = {
       v: 1, id, owner: owner.p, listed: listed !== false, made: now(), moved: now(), ...setup,
       state: setup.mode === 'async' ? 'open' : 'setup', days: [], players: {},
-      races: setup.races.map((set) => ({ set, st: 'todo' })), ...(setup.mode === 'async' ? { tries: [] } : {}), rev: 0,
+      races: setup.races.map((set) => ({ set, st: 'todo' })), ...(setup.mode === 'async' ? { tries: [] } : {}), ...more, rev: 0,
     };
     c.ownerName = owner.n; if (owner.cc) c.ownerCc = owner.cc;
     cups.set(id, c); save(c);
     log(`[cups] ${id} "${c.name}": ${c.mode}, ${c.races.length} races, made by ${owner.n} (${owner.p})${c.listed ? '' : ', by link only'}`);
     return c;
   }
-  const openOf = (p) => [...cups.values()].filter((c) => !over(c) && same(c.owner, p)).length;
+  const openOf = (p) => [...cups.values()].filter((c) => !over(c) && !c.weekly && same(c.owner, p)).length;
+  // since when nobody has driven it (an online one with a date: not before that)
+  const idle = (c) => now() - Math.max(c.moved || c.made, c.next || 0);
+  // the site's own weekly one: the player who looks after it isn't shown as its maker
+  const ownerOf = (c) => (c.weekly ? { p: '', n: c.ownerName } : { p: real(c.owner), n: nameOf({ players: { [c.owner]: { n: c.ownerName } } }, c.owner) });
 
   // ---- Async: which tries count
   const counts = (t) => t.state === 'done' && t.time > 0 && !t.struck && !t.bad;
@@ -244,7 +250,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
     const before = dr.length > 1 && c.mode !== 'async' ? new Map(standings(c, dr.slice(0, -1), all).map((e) => [e.p, e.pos])) : null;
     const rowsOf = new Map(dr.map((d) => [d.i, d.rows])), d = drives.get(c.id);
     const v = {
-      id: c.id, name: c.name, mode: c.mode, state: c.state, listed: c.listed, made: c.made, owner: { p: real(c.owner), n: nameOf({ players: { [c.owner]: { n: c.ownerName } } }, c.owner) },
+      id: c.id, name: c.name, mode: c.mode, state: c.state, listed: c.listed, made: c.made, owner: ownerOf(c), ...(c.weekly ? { weekly: c.weekly } : {}),
       set: { ...c.set, points: POINTS[c.set.pts] }, rules: c.rules, days: c.days, tracks: TRACKS,
       races: c.races.map((r, i) => {
         const rows = rowsOf.get(i), pts = rows ? racePoints(c, i, rows) : null;
@@ -257,7 +263,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
       players: Object.fromEntries(all.map((p) => { const k = Object.keys(c.players).find((x) => real(x) === p); return [p, { n: nameOf(c, k || p), ...(c.players[k]?.cc ? { cc: c.players[k].cc } : {}) }]; })),
       table: table.map(({ places, times, ...e }) => ({ ...e, pts: c.races.map((_, i) => (rowsOf.has(i) ? e.pts[i] : null)), up: before ? before.get(e.p) - e.pos : 0, seconds: places[2] || 0, podiums: (places[1] || 0) + (places[2] || 0) + (places[3] || 0) })),
       ...(c.next ? { next: c.next } : {}), ...(over(c) ? { ended: c.ended, how: c.how } : {}), ...(c.mode === 'async' ? { on: c.tries.filter((t) => t.state === 'on').length } : {}),
-      ...(c.mode !== 'async' && !over(c) ? { stale: (c.moved || c.made) + CUP.idleMs } : {}),
+      ...(c.mode !== 'async' && !over(c) ? { stale: Math.max(c.moved || c.made, c.next || 0) + CUP.idleMs } : {}),
       stats: stats(c, dr), ...(over(c) ? { awards: awards(c, dr, table) } : {}),
       ...(d ? { room: d.info() } : {}),
     };
@@ -312,7 +318,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
     const v = view(c), n = c.races.length, d = c.mode === 'async' ? v.races.filter((r) => r.rows).length : c.races.filter((r) => r.st === 'done').length;
     const lead = v.table.find((e) => e.total > 0);
     return { id: c.id, name: c.name, mode: c.mode, state: c.state, races: n, driven: d, players: v.table.length, owner: v.owner, ...(lead ? { lead: { ...v.players[lead.p], p: lead.p, pts: lead.total } } : {}),
-      ...(c.set.until ? { until: c.set.until } : {}), ...(c.next ? { next: c.next } : {}), ...(over(c) ? { ended: c.ended } : {}), moved: c.moved, ...(drives.has(c.id) ? { room: drives.get(c.id).info() } : {}) };
+      ...(c.weekly ? { weekly: c.weekly } : {}), ...(c.set.until ? { until: c.set.until } : {}), ...(c.next ? { next: c.next } : {}), ...(over(c) ? { ended: c.ended } : {}), moved: c.moved, ...(drives.has(c.id) ? { room: drives.get(c.id).info() } : {}) };
   }
   function previewText(c) {
     const b = brief(c), who = b.lead?.n;
@@ -421,9 +427,14 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
           }
           case 'pause': {
             if (!runs || mode === 'setup' || mode === 'over') return;
-            const at = Number.isFinite(x.next) && x.next > now() && x.next < now() + 60 * 864e5 ? x.next : 0;
+            const at = when(x.next);
             if (racing) { wantPause = wantPause && !x.next ? null : { at, by: m.name }; api.say(room, wantPause ? `${m.name} pauses the tournament after this race.` : `${m.name}: no pause after this race.`); tell(); return; }
             if (at) c.next = at; pause(`${m.name} paused the tournament.`); return;
+          }
+          case 'next': {                             // the date it goes on, or starts; none: no date
+            if (!own || !['setup', 'wait'].includes(mode)) return;
+            const at = when(x.next); if (at) c.next = at; else delete c.next; save(c);
+            api.say(room, at ? `${m.name} set the date for the tournament, see above.` : `${m.name} took the tournament's date away.`); tell(); return;
           }
           case 'end': {
             if (!own || mode === 'setup' || mode === 'over') return;
@@ -629,7 +640,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
 
   // ---- HTTP
   const send = (res, status, o) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin' }); res.end(JSON.stringify(o)); };
-  const recent = () => [...cups.values()].filter((c) => c.listed && (raced(c) || drives.has(c.id) || c.state === 'open')).sort((a, b) => over(a) - over(b) || b.moved - a.moved).slice(0, 10).map(brief);
+  const recent = () => [...cups.values()].filter((c) => c.listed && (raced(c) || drives.has(c.id) || c.state === 'open' || c.next > now())).sort((a, b) => over(a) - over(b) || b.moved - a.moved).slice(0, 10).map(brief);
   function act(m, ip, cc) {
     const pl = players?.byToken(m.k);
     if (['go', 'beat', 'lap', 'end'].includes(m.do) && !pl) return [404, { error: 'unknown' }];
@@ -662,7 +673,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
         if (c.mode !== 'async' || over(c) || !TRIES.includes(m.tries) || !more(m.tries, c.set.tries)) return [409, { error: 'bad' }];
         c.set.tries = m.tries; save(c); return [200, { ok: true }];
       }
-      case 'next': if (c.mode === 'async' || over(c)) return [409, { error: 'bad' }]; if (Number.isFinite(m.next) && m.next > now()) c.next = m.next; else delete c.next; save(c); return [200, { ok: true }];
+      case 'next': { if (c.mode === 'async' || over(c)) return [409, { error: 'bad' }]; const at = when(m.next); if (at) c.next = at; else delete c.next; save(c); return [200, { ok: true }]; }
       case 'finish': if (over(c) || drives.has(c.id)) return [409, { error: 'over', text: drives.has(c.id) ? 'It is being driven right now: end it in its room.' : '' }]; finish(c, 'owner'); return [200, { ok: true, gone: !cups.has(c.id) }];
       case 'delete': if (drives.has(c.id) && drives.get(c.id).mode !== 'over') return [409, { error: 'on', text: 'It is being driven right now.' }]; remove(c, 'by its owner'); return [200, { ok: true, gone: true }];
       default: return [400, { error: 'bad' }];
@@ -703,7 +714,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
         if (ch) save(c);
         if (t >= c.set.until && (t >= c.set.until + CUP.graceMs || !c.tries.some((x) => x.state === 'on'))) finish(c, 'date');
       } else if (!drives.has(c.id)) {
-        if (!raced(c) ? t - (c.moved || c.made) > CUP.emptyMs : t - (c.moved || c.made) > CUP.idleMs) finish(c, 'idle');
+        if (idle(c) > (raced(c) ? CUP.idleMs : CUP.emptyMs)) finish(c, 'idle');
       }
     }
   }
@@ -712,6 +723,10 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
   return {
     make, setup: (x) => cleanSetup({ ...x, mode: 'online' }, now()), mayMake, attach, resume, view, brief, mine, handle, act, sweep, previewText, pid, cups,
     get: (id) => (ID.test(id || '') ? cups.get(id) : null),
+    // for cupdates.mjs: what a player still has to drive (Async), and what was sent already, kept with it
+    todo: (c, p) => { const r = p ? mine(c, p).races : null; return r && { races: r.filter((x) => !x.tries.some((t) => t.state === 'done' && !t.bad)).length, tries: r.some((x) => x.left !== 0) }; },
+    tell(c, what, v = now()) { (c.told ||= {})[what] = v; if (cups.has(c.id)) save(c); },
+    playerOf: (k) => (k && players?.byToken(k)?.p) || '', real, owns: (c, p) => same(c.owner, p), room: (c) => drives.get(c.id)?.info() || null,
     // replays that a time here needs (replays.mjs prune keeps them)
     replays: () => new Set([...cups.values()].flatMap((c) => (c.tries || []).filter((t) => t.rp && counts(t) && t.laps).map((t) => t.rp))),
   };

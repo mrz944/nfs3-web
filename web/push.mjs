@@ -4,6 +4,9 @@
 // Keys and subscriptions live in <dir>/vapid.json and <dir>/subs.json (build/push/, never
 // committed). Pushes go out when someone opens a listed room (at most one per 10 minutes)
 // and for the daily race (--daily HH:MM in serve.mjs): 10 minutes before and at the start.
+//
+// A tournament has "Remind me" of its own (cupdates.mjs sends it): a subscription's cups are
+// { <tournament>: <player id or ''> }, and one that wants nothing else has only: true.
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -57,30 +60,44 @@ export function createPush(dir, { subject = 'https://nfs3.xyz/' } = {}) {
   async function sendOne(sub, msg) {
     const u = new URL(sub.endpoint);
     const r = await fetch(sub.endpoint, {
-      method: 'POST', body: encrypt(sub, JSON.stringify(msg)), redirect: 'error', signal: AbortSignal.timeout(15e3),
-      headers: { TTL: '3600', Urgency: 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
+      method: 'POST', body: encrypt(sub, JSON.stringify({ ...msg, ttl: undefined })), redirect: 'error', signal: AbortSignal.timeout(15e3),
+      headers: { TTL: String(msg.ttl || 3600), Urgency: 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
                  Authorization: `vapid t=${jwt(u.origin)}, k=${vapid.publicKey}` },
     });
     return r.status;
   }
-  async function notify(msg) {
-    if (!subs.length) return;
+  const notify = (msg) => send(subs.filter((s) => !s.only).map((s) => [s, msg]), msg.title);
+  async function send(list, title) {
+    if (!list.length) return;
     const gone = new Set();
-    for (let i = 0; i < subs.length; i += 32) {                       // 32 at a time
-      await Promise.all(subs.slice(i, i + 32).map(async (s) => {
+    for (let i = 0; i < list.length; i += 32) {                       // 32 at a time
+      await Promise.all(list.slice(i, i + 32).map(async ([s, msg]) => {
         try { const st = await sendOne(s, msg); if (st === 404 || st === 410) gone.add(s.endpoint); else if (st >= 400) console.log(`[push] ${new URL(s.endpoint).hostname}: HTTP ${st}`); }
         catch (e) { console.log('[push] send failed:', e.message); }
       }));
     }
     if (gone.size) { subs = subs.filter((s) => !gone.has(s.endpoint)); save(); }
-    console.log(`[push] "${msg.title}" -> ${subs.length} subscriber(s)`);
+    console.log(`[push] "${title}" -> ${list.length} subscriber(s)`);
   }
+  // ---- a tournament's reminders. cups: { open(id): can it be reminded of, player(key): their id }
+  let cups = null;
+  // msgOf(player id): what this one gets, or null
+  async function remind(id, msgOf) {
+    const list = subs.filter((s) => s.cups && id in s.cups).map((s) => [s, msgOf(s.cups[id])]).filter(([, m]) => m);
+    await send(list, list[0]?.[1].title);
+  }
+  const waiting = (id) => subs.some((s) => s.cups && id in s.cups);
+  const drop = (s, id) => { delete s.cups[id]; if (!Object.keys(s.cups).length) { delete s.cups; if (s.only) subs = subs.filter((x) => x !== s); } };
+  // over or deleted: nobody waits for it any more
+  function forget(id) { let n = 0; for (const s of [...subs]) if (s.cups && id in s.cups) { drop(s, id); n++; } if (n) save(); }
 
   const readJson = (req, cb) => {
     let body = ''; req.setEncoding('utf8');
     req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
     req.on('end', () => { try { cb(JSON.parse(body)); } catch { cb(null); } });
   };
+  const ID = /^[a-z0-9]{8}$/, find = (o) => subs.find((s) => s.endpoint === o?.endpoint);
+  const add = (o, more = {}) => { const s = { endpoint: o.endpoint, keys: { p256dh: o.keys.p256dh, auth: o.keys.auth }, t: Date.now(), ...more }; subs.push(s); save(); return s; };
   function handle(req, res, path) {
     const json = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin' }); res.end(JSON.stringify(o)); };
     if (path === '__push/key') return json(200, { key: vapid.publicKey });
@@ -88,12 +105,30 @@ export function createPush(dir, { subject = 'https://nfs3.xyz/' } = {}) {
     readJson(req, (o) => {
       if (path === '__push/subscribe') {
         if (!o || !valid(o)) return json(400, { error: 'bad subscription' });
-        if (subs.length >= MAX_SUBS && !subs.some((s) => s.endpoint === o.endpoint)) return json(503, { error: 'full' });
-        if (!subs.some((s) => s.endpoint === o.endpoint)) { subs.push({ endpoint: o.endpoint, keys: { p256dh: o.keys.p256dh, auth: o.keys.auth }, t: Date.now() }); save(); }
+        if (subs.length >= MAX_SUBS && !find(o)) return json(503, { error: 'full' });
+        const s = find(o); if (!s) add(o); else if (s.only) { delete s.only; save(); }
         return json(200, { ok: true, subscribers: subs.length });
       }
-      if (path === '__push/unsubscribe') {
-        subs = subs.filter((s) => s.endpoint !== o?.endpoint); save();
+      if (path === '__push/unsubscribe') {                             // keep: a tournament's reminders are still on
+        const s = find(o); if (s?.cups && o.keep) s.only = true; else subs = subs.filter((x) => x !== s);
+        if (s) save();
+        return json(200, { ok: true, keep: !!s?.only });
+      }
+      if (path === '__push/state') {                                   // { endpoint, k: the player's key }
+        const s = find(o), p = s?.cups && cups?.player(o.k); let ch = false;
+        if (p) for (const id in s.cups) if (!s.cups[id]) { s.cups[id] = p; ch = true; }          // they became a player since
+        if (ch) save();
+        return json(200, { all: !!s && !s.only, cups: Object.keys(s?.cups || {}) });
+      }
+      if (path === '__push/cup') {                                     // { endpoint, keys, id, on, k: the player's key }
+        if (!o || !cups || !ID.test(o.id || '')) return json(400, { error: 'bad' });
+        let s = find(o);
+        if (o.on === false) { if (s?.cups && o.id in s.cups) { drop(s, o.id); save(); } return json(200, { ok: true, left: subs.includes(s) }); }
+        if (!valid(o)) return json(400, { error: 'bad subscription' });
+        if (!cups.open(o.id)) return json(404, { error: 'gone' });
+        if (!s) { if (subs.length >= MAX_SUBS) return json(503, { error: 'full' }); s = add(o, { only: true }); }
+        if (!(o.id in (s.cups || {})) && Object.keys(s.cups || {}).length >= 20) return json(409, { error: 'many' });
+        (s.cups ||= {})[o.id] = cups.player(o.k) || ''; save();
         return json(200, { ok: true });
       }
       json(404, {});
@@ -107,7 +142,7 @@ export function createPush(dir, { subject = 'https://nfs3.xyz/' } = {}) {
     lastRoomPush = Date.now();
     notify({ title: 'Someone wants to race', body: `${r.host || 'A player'} opened "${r.name}". Join in!`, url: `/#room=${r.code}`, tag: 'room' });
   }
-  return { handle, notify, roomOpened, encrypt, get count() { return subs.length; } };
+  return { handle, notify, roomOpened, encrypt, remind, waiting, forget, setCups: (c) => { cups = c; }, get count() { return subs.filter((s) => !s.only).length; } };
 }
 
 // Daily race: every day at HH:MM server time, or at several times (HH:MM,HH:MM) for players in

@@ -1,10 +1,13 @@
-// Tests for the daily race's times (web/push.mjs) and the open rooms on Discord (web/discord.mjs).
+// Tests for the daily race's times and the notifications (web/push.mjs), and the open rooms and the
+// tournaments' news on Discord (web/discord.mjs).
 // No network: Discord is a stand-in.   node tools/alertstest.mjs
+import { createECDH, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dailyRace } from '../web/push.mjs';
-import { ALERT, alertText, createAlerts } from '../web/discord.mjs';
+import { createPush, dailyRace } from '../web/push.mjs';
+import { ALERT, alertText, createAlerts, createNews, plain } from '../web/discord.mjs';
 import { DEFAULT_RACE, SPEC } from '../web/lobby.mjs';
 
 let failed = 0, passed = 0;
@@ -54,5 +57,37 @@ const room = (code, o = {}) => ({ code, name: 'x', host: 'Ann', locked: false, m
   const c = createAlerts('/nonexistent', { site: 'https://s/', game: 'GAME', list: () => [room('r4')], fetchFn, now: () => 1e9, log() {} });
   calls = []; await c.tick(); check(!c.on && calls.length === 0, 'without a token and a channel nothing is sent');
 }
+{ // ---- push: everyone's notifications and a tournament's reminders share a browser's subscription
+  const dir = mkdtempSync(join(tmpdir(), 'push-')), log = console.log, real = globalThis.fetch; console.log = () => {};
+  const sent = []; let status = 201;
+  globalThis.fetch = async (url, o) => { sent.push([url, o.headers.TTL]); return { status }; };
+  let p = createPush(dir); p.setCups({ open: (id) => id === 'cup00001' || id === 'cup00002', player: (k) => (k === 'key' ? 'panna' : '') });
+  const ua = (n) => { const e = createECDH('prime256v1'); e.generateKeys(); return { endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: e.getPublicKey().toString('base64url'), auth: randomBytes(16).toString('base64url') } }; };
+  const ask = (what, body) => new Promise((ok) => { const r = Readable.from([JSON.stringify(body)]); r.method = 'POST'; let code = 0; p.handle(r, { writeHead: (c) => { code = c; }, end: (t) => ok([code, JSON.parse(t)]) }, '__push/' + what); });
+  const a = ua('a'), b = ua('b'), end = (o) => ({ endpoint: o.endpoint }), who = async (f) => { sent.length = 0; await f(); return sent.map(([u]) => u.at(-1)).join(''); };
+  await ask('subscribe', a); check((await ask('state', end(a)))[1].all && !(await ask('state', end(b)))[1].all, 'one is on');
+  check((await ask('cup', { ...b, id: 'cup00001', on: true }))[0] === 200 && (await ask('cup', { ...a, id: 'cup00001', on: true, k: 'key' }))[0] === 200, 'reminders on');
+  check((await ask('cup', { ...b, id: 'cup00009', on: true }))[0] === 404 && (await ask('cup', { ...b, id: '../x', on: true }))[0] === 400 && (await ask('cup', { endpoint: 'https://evil.example/x', keys: b.keys, id: 'cup00001', on: true }))[0] === 400, 'not for one that isn\'t there, nor to anywhere else');
+  let s = (await ask('state', end(b)))[1]; check(!s.all && s.cups.join() === 'cup00001' && p.count === 1, 'only the reminders');
+  check(await who(() => p.notify({ title: 'x' })) === 'a', 'a room: not to who wants the reminder only');
+  const got = []; check(await who(() => p.remind('cup00001', (pl) => { got.push(pl); return { title: 'x', ttl: 77 }; })) === 'ba'.split('').sort().join('') && got.join() === 'panna,' && sent[0][1] === '77', 'the reminder to both, with who they are');
+  check(await who(() => p.remind('cup00001', (pl) => (pl ? { title: 'x' } : null))) === 'a' && await who(() => p.remind('cup00002', () => ({ title: 'x' }))) === '', 'or to some');
+  await ask('state', { ...end(b), k: 'key' }); got.length = 0; await who(() => p.remind('cup00001', (pl) => { got.push(pl); return null; })); check(got.join() === 'panna,panna', 'became a player since');
+  check((await ask('unsubscribe', { ...end(a), keep: true }))[1].keep && await who(() => p.notify({ title: 'x' })) === '' && await who(() => p.remind('cup00001', () => ({ title: 'x' }))) === 'ab', 'the others off, the reminder stays');
+  p = createPush(dir); p.setCups({ open: () => true, player: () => '' }); check(p.waiting('cup00001') && !p.waiting('cup00002') && p.count === 0, 'kept on disk');
+  check(!(await ask('cup', { ...end(a), id: 'cup00001', on: false }))[1].left && await who(() => p.remind('cup00001', () => ({ title: 'x' }))) === 'b', 'off: the browser gives its subscription up');
+  await ask('subscribe', b); p.forget('cup00001'); check(!p.waiting('cup00001') && p.count === 1, 'over: forgotten, the rest stays'); await ask('cup', { ...b, id: 'cup00001', on: true }); await ask('unsubscribe', end(b)); check(!p.waiting('cup00001') && p.count === 0, 'an old page that turns it off: all of it');
+  await ask('cup', { ...b, id: 'cup00001', on: true }); status = 410; await p.remind('cup00001', () => ({ title: 'x' })); check(!p.waiting('cup00001'), 'a browser that is gone');
+  globalThis.fetch = real; console.log = log; rmSync(dir, { recursive: true, force: true });
+}
+{ // ---- news on Discord (tournaments): where to, and when it can't
+  const dir = mkdtempSync(join(tmpdir(), 'news-')); let calls = [], ok = true;
+  const fetchFn = async (url, o) => { calls.push([url, JSON.parse(o.body)]); return { ok, status: ok ? 200 : 500 }; }, make = () => createNews(dir, { fetchFn, log() {} });
+  writeFileSync(join(dir, 'token'), 'T'); writeFileSync(join(dir, 'alerts.json'), '{"channel":"123"}'); check(await make().post('x') && !calls.length && !make().on, 'no channel for it: only the log');
+  writeFileSync(join(dir, 'alerts.json'), '{"channel":"123","cups":"456"}'); check(await make().post('x') && calls[0][0].includes('/channels/456/messages') && calls[0][1].allowed_mentions.parse.length === 0 && calls[0][1].flags === 4, 'to its own channel, nobody is pinged');
+  ok = false; check(await make().post('x') === false, 'not taken: said'); rmSync(dir, { recursive: true, force: true });
+  check(plain('Anna\'s Cup & Co') === 'Anna\'s Cup & Co' && !/@|\.e|\[|\(/.test(plain('@here [a](https://a.example)')) && plain('<@>') === 'A player', 'names');
+}
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

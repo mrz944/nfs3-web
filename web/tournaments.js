@@ -5,6 +5,7 @@
 // is gone. The game sets such a race up by itself (runtime/autopilot.c, role 4).
 import { cupForm, cupLink, cupList, drawCup } from './cup.js';
 import { clock, el, trackName } from './names.js';
+import { onNotify, reminder } from './notify.js';
 
 const SEND = 'nfs3.cupSend';                      // results on their way to the server: [{ id, try, ... }]
 const load = () => { try { return JSON.parse(localStorage.getItem(SEND) || '[]'); } catch { return []; } };
@@ -90,7 +91,7 @@ export function setupTournaments(d) {
     drawCup($('cup-box'), c, {
       me: now.me?.p, mine: now.me, at: now.at, note: now.note, force,
       drive: busy ? null : (i) => { now.pick = i; now.note = null; draw(true); }, box: (i) => (now.pick === i && !busy && c.state === 'open' ? pickBox(c, i) : null),
-      join: (code, locked) => d.join(code, locked), cont: () => goOn(c), replay: (rp, name, i) => d.replay(rp, name, c.races[i].track),
+      remind: remind(c.id, true), join: (code, locked) => d.join(code, locked), cont: () => goOn(c), replay: (rp, name, i) => d.replay(rp, name, c.races[i].track),
       act: async (what, more = {}) => {
         const r = await cupPost({ do: what, id: c.id, ...more }).catch(() => ({ text: 'The server did not answer.' }));
         if (!r.ok) note(r.text || 'That did not work.', true);
@@ -101,6 +102,9 @@ export function setupTournaments(d) {
     });
   }
   const note = (text, bad = false, ...more) => { if (!now) return; now.note = el('div', { className: `csaid${bad ? ' bad' : ''}` }, ...(Array.isArray(text) ? text : [text]), ...more); draw(true); };
+  // "Remind me" (here and in the room): said under the title if the browser says no
+  function remind(id, here) { return reminder(id, d.key, (e) => { log('reminder:', e.message); if (here) note('Your browser did not allow notifications for this site.', true); else d.message('Your browser did not allow notifications for this site.'); }); }
+  onNotify(() => { if (now?.cup && d.isOpen()) draw(); });
   // an online one, on another day: a new room for it
   async function goOn(c) {
     if (d.needName()) return;
@@ -119,6 +123,8 @@ export function setupTournaments(d) {
   window.addEventListener('hashchange', go);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && d.isOpen()) refresh(); });
   setInterval(() => { if (!document.hidden && d.listOpen()) lists(); }, 30e3);
+  let inRoom = false;                             // out of a room again: what was driven there belongs in the lists at once
+  net.addEventListener('status', () => { if (inRoom && !net.id) setTimeout(() => { if (d.listOpen()) lists(true); }, 700); inRoom = !!net.id; });
 
   // ---------------------------------------------------------------- a race driven alone
   // the car for it, and the button
@@ -207,5 +213,5 @@ export function setupTournaments(d) {
   }
   addEventListener('pagehide', () => { if (solo?.on && !solo.over) { try { navigator.sendBeacon('__cup', new Blob([JSON.stringify({ do: 'end', k: d.key(), id: solo.id, try: solo.try, how: 'left' })], { type: 'application/json' })); } catch {} } });
   setTimeout(go, 0);
-  return { state, lap, results, replayIn: () => { if (solo?.over && now?.id === solo.id) refresh(true); }, crashed: () => end(solo?.on ? 'crash' : 'fail'), get driving() { return !!solo && !solo.over; }, get solo() { return solo; }, parked: () => { if (now) { d.show('cup'); draw(true); refresh(true); } }, form, lists, link: cupLink };
+  return { state, lap, results, remind, replayIn: () => { if (solo?.over && now?.id === solo.id) refresh(true); }, crashed: () => end(solo?.on ? 'crash' : 'fail'), get driving() { return !!solo && !solo.over; }, get solo() { return solo; }, parked: () => { if (now) { d.show('cup'); draw(true); refresh(true); } }, form, lists, link: cupLink };
 }

@@ -1,7 +1,7 @@
 // Tests for tournaments (web/cups.mjs, with web/lobby.mjs and web/relay.mjs): points, standings, the
 // online ones in real rooms, the async ones over a clock of their own, saving and the end of each.
 // Dev only, no browser and no game:
-//   node tools/cuptest.mjs [points|online|break|async]      (without: all, one after another)
+//   node tools/cuptest.mjs [points|online|break|async|dates]      (without: all, one after another)
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { handleUpgrade, LIMIT, servedBuild, setCups, setPlayers } from '../web/relay.mjs';
 import { AUTO_RACING, LOBBY } from '../web/lobby.mjs';
 import { cleanSetup, createCups, CUP, placeRows, racePoints, standings } from '../web/cups.mjs';
+import { createCupDates, weeklyAt } from '../web/cupdates.mjs';
 
 const which = process.argv[2] || 'all';
 const say = console.log; console.log = () => {};                  // the servers' own lines
@@ -357,7 +358,72 @@ async function async_() {
   const again = createCups(dir, { players: fakePlayers, clock }); check(again.cups.size === c.cups.size && JSON.stringify(again.view(again.get(on2.id))) === JSON.stringify(c.view(c.get(on2.id))), 'all of it is on disk');
 }
 
-const parts = { points, online, break: broken, async: async_ };
+// ---------------------------------------------------------------- dates: reminders, Discord, the weekly one
+async function dates() {
+  let t = new Date(2027, 0, 6, 12).getTime(); const H = 3600e3, D = 24 * H, clock = { now: () => t, set: () => 0, clear() {} };     // a Wednesday
+  const dir = tmp(), c = createCups(dir, { players: fakePlayers, clock });
+  CUP.makePerHour = 1000; CUP.open = 1000; CUP.day = 50;
+  const post = (who, o) => c.act({ k: who, n: who.slice(1), ...o }, '127.0.0.1', 'PL');
+  for (const n of ['owner', 'anna', 'bert', 'cid']) names.set('p' + n, n[0].toUpperCase() + n.slice(1));
+  const go = (who, id, i, secs, o = {}) => {
+    const [, r] = post(who, { do: 'drive', id, race: i }); if (!r.ok) return r;
+    post(who, { do: 'go', id, try: r.try }); t += secs * 1000 + 4000;
+    const T = secs * 64, laps = [T / 2, T / 2].map((ticks) => ({ ticks, f: 1024 | (r.race.dir === 'back' ? 1 : 0) | (r.race.mirror ? 2 : 0) | (r.race.night ? 4 : 0) | (r.race.weather ? 8 : 0), car: 'diab' }));
+    return post(who, { do: 'end', id, try: r.try, how: o.how || 'done', time: T, laps, track: r.race.track, of: 2, pace: 100 })[1];
+  };
+  // push as push.mjs has it, with players' ids for the subscriptions
+  const subs = new Map(); let sent = [], all = [], hooks = null;
+  const push = { setCups: (x) => { hooks = x; }, waiting: (id) => (subs.get(id) || []).length > 0, forget: (id) => subs.delete(id), notify: (m) => all.push(m), remind: async (id, f) => { for (const p of subs.get(id) || []) { const m = f(p); if (m) sent.push([p, m.title, m.body, m.url]); } } };
+  let news = [], up = true; const disc = { post: async (x) => { if (up) news.push(x); return up; } };
+  const make2 = (more = {}) => createCupDates({ dir, cups: c, push, news: disc, now: () => t, log() {}, ...more });
+  let d = make2();
+  const make = (days, set = {}, x = {}) => post('powner', { do: 'make', cup: { ...setup(3, { until: t + days * D, ...set }), mode: 'async', ...x } })[1].id;
+  const tick = async () => { sent = []; c.sweep(); await d.tick(); return sent.map((x) => x.slice(0, 3).join('|')).join('\n'); };
+
+  say('dates: a day before an async one ends, once, with what each one has left');
+  let id = make(7); subs.set(id, ['panna', 'pbert', 'pcid', '']); go('panna', id, 0, 100); for (const i of [0, 1, 2]) go('pbert', id, i, 90);
+  check(hooks.open(id) && !hooks.open('zzzzzzzz') && hooks.player('panna') === 'panna' && hooks.player('x') === '', 'only for one that is on');
+  check(await tick() === '', 'not yet'); t = c.get(id).set.until - 25 * H; check(await tick() === '', 'not a day before yet');
+  t += H + 60e3; let s = await tick();
+  check(/^panna\|Test Cup ends in 24 hours\|You have 2 of 3 races left to drive\.$/m.test(s) && !/pbert/.test(s) && /^pcid\|.*\|3 races to drive/m.test(s) && /^\|Test Cup ends in 24 hours\|3 races/m.test(s), `who gets what:\n${s}`);
+  check(await tick() === '', 'once'); d = make2(); check(await tick() === '', 'also after a restart');
+  post('powner', { do: 'until', id, until: t + 3 * D }); check(await tick() === '', 'moved: not now'); t = c.get(id).set.until - 23 * H; check(/ends in 23 hours/.test(await tick()), 'but a day before the new end');
+  say('dates: the result, to everyone who waited and to Discord');
+  go('pcid', id, 0, 95); news = []; up = false; t = c.get(id).set.until + 40 * 60e3; s = await tick();
+  check(c.get(id).state === 'ended' && /^pbert\|You won Test Cup\|See every race/m.test(s) && /^panna\|Bert won Test Cup\|You came 3rd of 3 with 16 points\./m.test(s) && /^\|Bert won Test Cup\|See/m.test(s), `the result:\n${s}`);
+  check(!news.length && !subs.has(id), 'Discord was away; nobody waits any more'); up = true; await tick(); check(!news.length, 'not again at once'); t += 6 * 60e3; s = await tick(); check(news.length === 1 && s === '', 'then Discord, once'); t += 6 * 60e3; await tick(); check(news.length === 1, 'really once');
+  check(/\*\*Bert\*\* won \*\*Test Cup\*\* with 75 points/.test(news[0]) && /2\. Cid 20 · 3\. Anna 16 \(3 players, 3 races\)/.test(news[0]) && news[0].includes(`<https://nfs3.xyz/cup/${id}>`), `its text: ${news[0]}`);
+  news = []; id = make(2, {}, { listed: false }); go('panna', id, 0, 100); go('pbert', id, 0, 99); t += 3 * D; await tick(); check(c.get(id).state === 'ended' && !news.length, 'by link only: not on Discord');
+  id = make(2); go('panna', id, 0, 100); t += 3 * D; await tick(); check(c.get(id).state === 'ended' && !news.length, 'nor somebody alone');
+  id = make(2, {}, { name: '@everyone [x](https://evil.example) **b**' }); names.set('pevil', '<@1> evil.example'); go('pevil', id, 0, 100); go('pbert', id, 0, 99); t += 3 * D; await tick(); check(news.length === 1 && !/@|evil\.example|\]\(|<@|\*\*b\*\*/.test(news[0]), `unsafe text: ${news[0]}`);
+  id = make(1); subs.set(id, ['panna']); check(await tick() === '', 'open for a day only: no word of its end');
+  id = make(7); go('panna', id, 0, 100); go('pbert', id, 0, 99); news = []; t = c.get(id).set.until + 3 * D; c.get(id).ended = 1; const cc = c.get(id); cc.state = 'ended'; cc.how = 'date'; cc.ended = t - 2 * D; await tick(); check(!news.length, 'an old result is no news');
+
+  say('dates: an online one: its date, before it, its room');
+  const on = c.make(cleanSetup(setup(3), t), { p: 'powner', n: 'Owner' }, true); subs.set(on.id, ['powner', 'panna']);
+  check(post('panna', { do: 'next', id: on.id, next: t + 3 * D })[0] === 403 && post('powner', { do: 'next', id: on.id, next: t + 3 * D })[0] === 200 && c.view(on).next === t + 3 * D, 'its owner sets the date');
+  check(c.act({ do: 'view', id: on.id }, '', '')[1].cup.next && (post('powner', { do: 'next', id: on.id, next: t + 99 * D }), c.view(on).next === undefined), 'not years ahead'); post('powner', { do: 'next', id: on.id, next: t + 3 * D });
+  t = on.next - 31 * 60e3; check(await tick() === '' && c.get(on.id), 'waits for its date, 3 days without a race'); t += 2 * 60e3; s = await tick();
+  check(/^powner\|Test Cup starts in 29 minutes\|Open its room/m.test(s) && /^panna\|Test Cup starts in 29 minutes\|3 races to go/m.test(s), `half an hour before:\n${s}`); check(await tick() === '', 'once');
+  const room = { code: 'abcd', members: new Map(), max: 8, race: {} }, api = Object.fromEntries(['say', 'recount', 'setRace', 'stop', 'cup', 'live', 'free'].map((k) => [k, () => {}])), drv = c.attach(room, on, { ...api, ready: () => [] });
+  s = await tick(); check(s === 'panna|Test Cup starts now|Its room is open, 3 races to go. Click to join.', `its room:\n${s}`); check(await tick() === '', 'once a room');
+  drv.act({ p: 'powner', name: 'Owner', json() {} }, { do: 'next', next: t + 5 * D }); check(on.next === t + 5 * D, 'the date from the room'); drv.act({ p: 'panna', name: 'Anna', json() {} }, { do: 'next', next: t + 6 * D }); check(on.next === t + 5 * D, 'only its owner');
+  drv.onGone(); t = on.next + 3 * D; await tick(); check(!c.get(on.id), 'never raced: gone 2 days after its date');
+
+  say('dates: the weekly one');
+  check(weeklyAt('sun 25:00') === null && weeklyAt('') === null && new Date(weeklyAt('sun 21:00')(new Date(2027, 0, 10, 21, 0, 1).getTime())).getDate() === 17, 'its time');
+  check(await tick() === '' && !d.weekly(), 'none without weekly.json');
+  writeFileSync(join(dir, 'weekly.json'), '{"at":"sun 21:00","owner":"powner"}'); t = new Date(2027, 3, 8, 12).getTime(); news = []; all = []; d = make2(); await tick();
+  const w = d.weekly(), v = w && c.view(w); check(w && v.name === 'Weekly Cup 1' && v.weekly === 1 && v.owner.n === 'nfs3.xyz' && !v.owner.p && v.races.length === 4 && new Set(v.races.map((r) => r.track)).size === 4 && v.set.tries === 3 && v.rules.tuning === 0, 'made by itself');
+  check(new Date(w.set.until).toString().startsWith('Sun Apr 11 2027 21:00'), `until Sunday evening: ${new Date(w.set.until)}`); check(all.length === 1 && all[0].url === `/#cup=${w.id}`, 'a push for everyone'); check(news.length === 1 && /Weekly Cup 1\*\* is open until <t:\d+:F>\. 4 races.*3 tries/.test(news[0]), `on Discord: ${news[0]}`);
+  await tick(); d = make2(); await tick(); check([...c.cups.values()].filter((x) => x.weekly).length === 1 && news.length === 1, 'one, also after a restart'); const n0 = CUP.open; CUP.open = 1; check(c.mayMake('1.1.1.1', 'powner') === '' || [...c.cups.values()].some((x) => !x.weekly && x.state !== 'ended' && x.owner === 'powner'), 'it isn\'t one of its owner\'s five'); CUP.open = n0;
+  check(post('powner', { do: 'view', id: w.id })[1].me.own && !post('panna', { do: 'view', id: w.id })[1].me.own, 'who looks after it'); go('panna', w.id, 0, 100); go('pbert', w.id, 1, 100);
+  t = w.set.until + 5e3; news = []; await tick(); const w2 = d.weekly(); check(w.state === 'ended' && w2.name === 'Weekly Cup 2' && w2.set.until - w.set.until === 7 * D && news.length === 2 && w2.races.every((r) => r.set.cls === 'B' && !w.races.some((q) => q.set.track === r.set.track)), `then the next: ${news.join('\n')}`);
+  post('powner', { do: 'delete', id: w2.id }); await tick(); check(!d.weekly(), 'deleted: not again this week'); t = w2.set.until + 5e3; await tick(); check(d.weekly()?.name === 'Weekly Cup 3', 'the next week again');
+  t = new Date(2027, 2, 21, 21, 0, 5).getTime(); check(new Date(weeklyAt('sun 21:00')(t + 3 * D)).getHours() === 21, 'over the clock change');
+}
+
+const parts = { points, online, break: broken, async: async_, dates };
 for (const [k, f] of Object.entries(parts)) if (which === 'all' || which === k) try { await f(); } catch (e) { failed++; say(`  FAIL ${e.stack}`); }
 for (const d of dirs) rmSync(d, { recursive: true, force: true });
 say(`${passed} passed, ${failed} failed`);

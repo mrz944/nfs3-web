@@ -8,6 +8,7 @@ match that file, and can be run again after any edit.
 |---|---|
 | Start here | `#rules` (read-only, the Community rules channel), `#welcome` (read-only; Discord's join messages), `#changelog` (announcements, can be followed from other servers), `#faq` (read-only) |
 | Community | `#general-english`, `#general-international` (any language), `#help`, and one channel per game: `#nfs2se`, `#nfs3`, `#nfs4`, `#nfs5` |
+| Race together | `#find-a-race`, `#tournaments` (read-only: the bot's posts, see below) and voice channels |
 | Feedback | `#bug-reports` and `#suggestions`: forums, a tag required (game; device for bugs), status tags only moderators can set |
 | Staff | `#mod-chat`: Developer and Moderator only; Discord's Community notices and AutoMod alerts go here |
 
@@ -82,3 +83,13 @@ room closes. It needs the bot's token in `build/discord/token` and the channel's
 
 The bot needs View Channel and Send Messages there. Without the file nothing is sent, and the
 server's log says what would have been (`[discord] would post`). Tests: `node tools/alertstest.mjs`.
+
+## Tournaments in a channel
+
+The same file can name a second channel, for messages that stay: who won a tournament that was open to all, and
+the week's new one (`web/cupdates.mjs`).
+
+    {"channel": "CHANNEL_ID", "cups": "CHANNEL_ID"}
+
+Without `cups` the log says what would have been posted. A message Discord didn't take is tried again every
+5 minutes for a day.

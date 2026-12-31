@@ -315,7 +315,7 @@ web/          page (index.html, main.js), rooms (lobby.mjs, room.js), relay and
               links (relay.mjs, net.js), dev server (serve.mjs), analytics (analytics.mjs), lap records
               (laps.mjs), players and their passphrases (players.mjs, words.js),
               lap replays (replays.mjs, replay-watch.js), tournaments (cups.mjs, tournaments.js,
-              cup.js, cup.html), push (push.mjs), mods
+              cup.js, cup.html, cupdates.mjs), push (push.mjs, notify.js), mods
               (mods.js), What's New (changelog.json)
 docs/         hosting (cloudflare.md, r2.md), Discord (discord.md), screenshots,
               this page's banner (banner.html, banner.mjs)

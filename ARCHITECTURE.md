@@ -316,8 +316,20 @@ written whole after every change. A player in one is their public id, not their 
 - **On the page:** `web/cup.js` draws one, the same in the room (`room.js`), on the main page's own screen
   (`#cup=<id>`, `web/tournaments.js`) and on the small page behind the link (`web/cup.html`), which loads nothing
   of the game. `web/names.js` has the tracks and cars by name for all of them.
-- `node tools/cuptest.mjs [points|online|break|async]`: points, rooms with made-up players, what goes wrong, and
-  Async on a clock of its own.
+- `node tools/cuptest.mjs [points|online|break|async|dates]`: points, rooms with made-up players, what goes wrong,
+  and Async and the dates on a clock of their own.
+- **Dates** (`web/cupdates.mjs`), looked at every 20 s; what was sent is kept with the tournament (`told`), so
+  a restart neither repeats nor forgets it.
+  - *Remind me* (`web/notify.js`, on the tournament's screen, in its room and on the page behind the link): a
+    notification 30 minutes before an online one goes on (its owner can set that date) and when its room
+    opens, a day before an async one ends with how many races the player has left, and one with the result. It shares the
+    browser's one push subscription with *Notify me when people race*; either can be on without the other.
+  - The winner goes to Discord (`createNews` in `web/discord.mjs`, docs/discord.md) if the tournament is open to
+    all and two players have points.
+  - The weekly one: an async tournament the site makes by itself, one after another: four races, 3 tries, tracks that weren't in the last
+    one, a class that changes. Only with `<data>/cups/weekly.json`:
+    `{"at": "sun 21:00", "owner": "<player id>"}`. The owner may strike out times and give tries back. The start page shows it
+    next to the daily race.
 
 ## Debugging
 

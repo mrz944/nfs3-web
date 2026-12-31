@@ -68,9 +68,10 @@
 </main>
 <script type="module">
   import { drawCup } from './cup.js';
+  import { loadNotify, onNotify, reminder } from './notify.js';
   const box = document.getElementById('cup'), id = box.dataset.id, note = document.getElementById('note');
   let key = null; try { key = JSON.parse(localStorage.getItem('nfs3.player') || 'null')?.k || null; } catch {}
-  let timer = 0, title = '';
+  let timer = 0, title = '', draw = () => {};
   async function load() {
     clearTimeout(timer);
     let next = 60e3;
@@ -82,13 +83,16 @@
       document.getElementById('name').textContent = c.name;
       const k = document.getElementById('kind'); k.textContent = c.mode === 'async' ? 'Async' : 'Online'; k.className = 'tag';
       if (!title) title = document.title;
-      drawCup(box, c, { me: d.me?.p, mine: d.me && { ...d.me, own: false }, at: performance.now(), joinHref: (code) => `/#room=${code}`, contHref: `/#cup=${c.id}`, driveHref: (i) => `/#cup=${c.id}&race=${i + 1}` });
+      const at = performance.now();
+      draw = () => drawCup(box, c, { me: d.me?.p, mine: d.me && { ...d.me, own: false }, at, remind: reminder(id, () => key, () => { note.textContent = 'Your browser did not allow notifications for this site.'; }), joinHref: (code) => `/#room=${code}`, contHref: `/#cup=${c.id}`, driveHref: (i) => `/#cup=${c.id}&race=${i + 1}` });
+      draw();
       note.replaceChildren(...(d.me?.own ? [Object.assign(document.createElement('a'), { href: `/#cup=${c.id}`, textContent: 'It is yours: change, end or delete it on the game\'s page' })] : c.mode === 'async' && c.state === 'open' ? ['To drive, you need a computer or phone that runs the game: it is free, in the browser, and downloads once.'] : []));
       next = c.state === 'ended' ? 0 : c.room ? 5e3 : c.on ? 15e3 : 60e3;
     } catch { next = 15e3; }
     if (next) timer = setTimeout(load, document.hidden ? Math.max(next, 60e3) : next);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  onNotify(() => draw()); loadNotify(key);
   if (id) load();
 </script>
 </body>
