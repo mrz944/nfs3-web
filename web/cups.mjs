@@ -167,6 +167,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
       const c = JSON.parse(readFileSync(join(dir, f), 'utf8'));
       if (c?.id !== f.slice(0, 8) || !Array.isArray(c.races) || !c.set || !c.players) throw new Error('not a tournament');
       if (['setup', 'break', 'race'].includes(c.state)) c.state = 'paused';       // the server restarted: Continue works at once
+      if (c.ended) c.state = 'ended';                                             // (until 2027-01-01 another race in its room opened one again)
       // settings from an older version of the site: what no longer exists falls back to its default
       c.rules = cleanRules(c.rules, c.mode === 'async'); for (const r of c.races) r.set = cleanRace(r.set);
       c.rev = 1; cups.set(c.id, c);
@@ -364,14 +365,15 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
     const drive = {
       get id() { return c.id; }, get mode() { return mode; }, get breakEnds() { return breakEnds; },
       // Quick Race and the room list
-      open: (p) => c.set.join || !raced(c) || (!!p && inIt(c, p)), raceNo: () => ({ i: Math.max(0, next()) + 1, n: c.races.length }),
+      open: (p) => mode === 'over' || c.set.join || !raced(c) || (!!p && inIt(c, p)), raceNo: () => ({ i: Math.max(0, next()) + 1, n: c.races.length }),
       view: () => view(c), info: () => ({ code: room.code, locked: !!room.pass, n: room.members.size, max: room.max, mode, race: next(), left: mode === 'break' && breakEnds ? Math.max(0, (room.held || room.ends - Date.now())) : 0, held: !!room.held, stuck: mode === 'stuck', ...(wantPause ? { pause: true } : {}), ...(launchAt ? { live: live() } : {}) }),
       // may this member be in the next race? (joining later not allowed: only who was in it from the start)
-      seatOk: (m) => drive.open(pid(m)) && (inIt(c, pid(m)) || Object.keys(c.players).length < CUP.online),
+      seatOk: (m) => mode === 'over' || drive.open(pid(m)) && (inIt(c, pid(m)) || Object.keys(c.players).length < CUP.online),
       ready() { if (mode === 'wait' && c.state === 'break') { T.clear(timer); rest(CUP.readyMs); } },      // two are ready after all (onShort)
       // a player whose game broke off two races today doesn't host while somebody else can
       hosts: (ids) => { const day = c.days.length, ok = ids.filter((id) => { const b = c.broke?.[pid(room.members.get(id) || {})]; return !(b && b[0] === day && b[1] >= 2); }); return ok.length ? ok : ids; },
       onLaunch(l) {
+        if (mode === 'over') return;                // the room's own race, after the tournament
         T.clear(timer); mode = 'race'; seats.clear(); launchId = l.id; launchAt = now(); c.state = 'race';
         for (const id of l.seats) { const m = room.members.get(id); seats.set(id, { p: pid(m), n: m.name, cc: m.cc, laps: [], host: id === l.host }); }
         tell();
@@ -401,6 +403,7 @@ export function createCups(dir, { players = null, hasReplay = () => false, clock
         if ([...seats.values()].every((s) => s.rep || s.left)) settle(); else later(CUP.lateMs, settle);
       },
       onShort() {                                   // the break is over with fewer than 2 ready
+        if (mode === 'over') return;
         mode = 'wait'; api.say(room, 'Waiting for 2 players to be ready. The tournament pauses in 5 minutes otherwise.');
         later(CUP.shortMs, () => { if (mode === 'wait') pause('Paused: fewer than 2 players were ready.'); });
         tell();

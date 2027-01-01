@@ -168,6 +168,25 @@ async function online() {
     a.send({ t: 'race', race: { track: 5 } }); await sleep(60); check(a.race.track === 5, 'the room is a normal one again');
     ready(a, b); await a.until(() => a.phase === 'countdown', 'no countdown after it'); check(a.cup.state === 'ended', 'the result stays up');
   });
+  await test('over, and the same room races on: the tournament stays over, the room goes on like any other', async (mk) => {
+    const [a, b, c] = [await mk('Anna'), await mk('Bert'), await mk('Carla')];
+    await cupRoom([a, b], 2, { join: false }); ready(a, b); a.send({ t: 'cup', do: 'start' });
+    for (let i = 0; i < 2; i++) { await drive([a, b], { Anna: 100, Bert: 101 }); await a.until(() => a.cup.races[i].st === 'done', `race ${i + 1}`); ready(a, b); }
+    await a.until(() => a.cup.state === 'ended', 'not over');
+    const id = a.cup.id, end = a.cup.ended, points = table(a.cup), over = (when) => {
+      const saved = JSON.parse(readFileSync(join(cupDir, `${id}.json`), 'utf8')), v = cups.view(cups.get(id));
+      check(v.state === 'ended' && saved.state === 'ended' && v.how === 'all' && v.ended === end && table(v) === points, `${when}: still over, the same result (${v.state}, saved ${saved.state}, ${table(v)})`);
+    };
+    await c.welcome({ t: 'hello', room: a.room, mustExist: true });
+    for (let i = 0; i < 2; i++) {
+      ready(a, b, c); await a.until(() => a.phase === 'countdown', `extra race ${i + 1}: no countdown`); await sleep(60); a.send({ t: 'go' });
+      const l = await drive([a, b, c], { Anna: 100, Bert: 90, Carla: 95 }, { during: async () => over(`during extra race ${i + 1}`) });
+      check(l.seats.length === 3, `extra race ${i + 1}: also for who wasn't in the tournament`);
+      await a.until(() => a.phase === 'waiting', `extra race ${i + 1}: not over`); await sleep(400); over(`after extra race ${i + 1}`);
+      check(a.cup.state === 'ended' && a.cup.room?.mode !== 'results', 'the room shows the result');
+    }
+    for (const p of [a, b, c]) p.close(); await sleep(150); over('the room closed');
+  });
   await test('results by car, not by name: same names, names moved up, a missing report, two games against one', async (mk) => {
     const [a, b, c, d] = [await mk('Anna'), await mk('Bert'), await mk('Carla'), await mk('Dora')];
     await cupRoom([a, b, c, d], 4); ready(a, b, c, d); a.send({ t: 'cup', do: 'start' });
@@ -278,7 +297,9 @@ async function broken() {
     const [x, y, z] = [mkc('x'), mkc('y'), mkc('z')]; x.state = 'race'; x.races[0].st = 'done'; x.races[0].rows = [{ p: 'panna', done: 1, time: 6400, best: 3000, place: 1, laps: [] }];
     const raw = (c, f) => writeFileSync(join(d, c.id + '.json'), f);
     const o = JSON.parse(JSON.stringify({ ...x, cache: undefined })); o.races[1].set.track = 77; o.rules.ghosts = 'maybe'; raw(x, JSON.stringify(o)); raw(y, '{"id": bro');
+    const over = mkc('over'); raw(over, JSON.stringify({ ...over, cache: undefined, state: 'race', ended: 1e12, how: 'all', races: over.races.map((r) => ({ ...r, st: 'done', rows: o.races[0].rows })) }));
     const two = createCups(d, { players: fakePlayers });
+    check(two.get(over.id).state === 'ended' && two.resume(over.id, 'panna').error, 'one that was over already is over, whatever its room did later');
     check(two.get(x.id).state === 'paused' && two.view(two.get(x.id)).table[0].total === 10 && two.get(z.id).state === 'paused', 'paused, with what was driven');
     check(two.get(x.id).races[1].set.track === 0 && two.get(x.id).rules.ghosts === 0, 'unknown settings fall back'); check(!two.get(y.id) && readFileSync(join(d, y.id + '.json'), 'utf8') === '{"id": bro', 'a damaged file is left alone');
     check(two.resume(x.id, 'panna').c && two.resume(x.id, 'pbert').error, 'Continue works at once');
