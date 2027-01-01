@@ -2,6 +2,9 @@
   "game": "NFS III",
   "about": "What changed on nfs3.xyz, day by day. Kinds: new, improved, fixed. Days run 05:00 to 05:00 Polish time. tools/discord/changelog.mjs posts them to Discord.",
   "days": [
+    { "date": "2027-01-01", "items": [
+      ["fixed", "Tournaments: when the players stayed in the room and raced again after the last race, the finished tournament opened again and the room got stuck. Now its result stays, and the room can go on racing, also with players who weren't in the tournament."]
+    ] },
     { "date": "2026-12-31", "items": [
       ["new", "Play Online: a More Races panel below the rooms shows the open rooms in the other games too. Join opens that game right at the room."],
       ["new", "More races: the buttons to the other games now show who is there right now. Green: players in online rooms. Yellow: nobody is in a room, so everybody on that site."],
